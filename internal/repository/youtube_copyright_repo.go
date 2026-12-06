@@ -52,6 +52,14 @@ func (r *YouTubeTargetPublicationRepository) ListPendingCopyrightChecks(ctx cont
 }
 
 func (r *YouTubeTargetPublicationRepository) MarkCopyrightChecked(ctx context.Context, id int64, result models.YouTubeCopyrightResult) error {
+	blockedRegions := result.BlockedRegions
+	if blockedRegions == nil {
+		blockedRegions = []string{}
+	}
+	allowedRegions := result.AllowedRegions
+	if allowedRegions == nil {
+		allowedRegions = []string{}
+	}
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE youtube_target_publications
 		SET copyright_status=$2, copyright_message=$3,
@@ -61,7 +69,7 @@ func (r *YouTubeTargetPublicationRepository) MarkCopyrightChecked(ctx context.Co
 		    copyright_checked_at=NOW(), copyright_check_error='', updated_at=NOW()
 		WHERE id=$1`, id, string(result.Status), result.Message, result.RejectionReason,
 		result.FailureReason, result.ProcessingStatus, result.LicensedContent,
-		pq.Array(result.BlockedRegions), pq.Array(result.AllowedRegions))
+		pq.Array(blockedRegions), pq.Array(allowedRegions))
 	if err != nil {
 		return fmt.Errorf("mark youtube copyright checked: %w", err)
 	}
