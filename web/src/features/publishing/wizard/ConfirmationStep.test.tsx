@@ -215,7 +215,7 @@ describe("ConfirmationStep — summary rendering", () => {
     // workspace + channel
     const channel = screen.getByTestId("summary-channel");
     expect(channel.textContent).toContain("workspace #7");
-    expect(channel.textContent).toContain("channel #99");
+    expect(channel.textContent).toContain("Canale 99");
 
     // yt title
     const ytTitle = screen.getByTestId("summary-yt-title");
