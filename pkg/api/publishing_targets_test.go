@@ -51,6 +51,10 @@ func TestHandleListPublishingTargets_ReturnsYouTubeChannelsAndGroups(t *testing.
 				}}, nil
 			},
 		}),
+		WithExternalDestinationStore(&fakeExternalDestinationStore{ByIDMap: map[string]*models.ExternalDestination{
+			"extdst_it": {ID: "extdst_it", SourceSystem: veloxIntegrationSourceSystem, WorkspaceID: workspaceID, PlatformAccountID: 101, Enabled: true},
+			"extdst_en": {ID: "extdst_en", SourceSystem: veloxIntegrationSourceSystem, WorkspaceID: workspaceID, PlatformAccountID: 102, Enabled: true},
+		}}),
 	)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/publishing/targets", nil)
@@ -65,6 +69,9 @@ func TestHandleListPublishingTargets_ReturnsYouTubeChannelsAndGroups(t *testing.
 		Channels    []struct {
 			PlatformAccountID int64  `json:"platform_account_id"`
 			ChannelID         string `json:"channel_id"`
+			IsPublishable     bool   `json:"is_publishable"`
+			ExternalID        string `json:"external_destination_id"`
+			VeloxID           string `json:"velox_destination_id"`
 		} `json:"channels"`
 		Groups []struct {
 			GroupID           int64   `json:"group_id"`
@@ -76,6 +83,9 @@ func TestHandleListPublishingTargets_ReturnsYouTubeChannelsAndGroups(t *testing.
 	}
 	if response.WorkspaceID != workspaceID || len(response.Channels) != 2 || len(response.Groups) != 1 {
 		t.Fatalf("unexpected catalog: %+v", response)
+	}
+	if !response.Channels[0].IsPublishable || response.Channels[0].ExternalID == "" || response.Channels[0].VeloxID == "" {
+		t.Fatalf("channel destination contract missing: %+v", response.Channels[0])
 	}
 	if response.Groups[0].GroupID != 55 || len(response.Groups[0].ChannelAccountIDs) != 2 {
 		t.Fatalf("unexpected Boxe group: %+v", response.Groups[0])

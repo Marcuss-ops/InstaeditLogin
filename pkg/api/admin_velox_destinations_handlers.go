@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Marcuss-ops/InstaeditLogin/internal/auth"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/repository"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/services"
@@ -127,6 +128,10 @@ func (m *IntegrationsModule) handleCreateIntegrationVeloxDestination(w http.Resp
 	if payload.WorkspaceID <= 0 || payload.PlatformAccountID <= 0 {
 		writeError(w, http.StatusUnprocessableEntity,
 			"validation: workspace_id and platform_account_id must be positive integers")
+		return
+	}
+	if !apiKeyCanAccessWorkspace(auth.IdentityFromContext(req.Context()), payload.WorkspaceID) {
+		writeError(w, http.StatusNotFound, "workspace not found")
 		return
 	}
 

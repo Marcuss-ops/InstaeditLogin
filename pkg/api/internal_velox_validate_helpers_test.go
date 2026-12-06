@@ -129,6 +129,7 @@ type mockUserLookup struct {
 	findPlatformAccountByIDResult *models.PlatformAccount
 	findPlatformAccountByIDErr    error
 	findPlatformAccountByIDCalls  int
+	platformAccounts              map[int64]*models.PlatformAccount
 }
 
 // userStoreAdapter mirrors workspaceStoreAdapter: embed
@@ -139,8 +140,14 @@ type userStoreAdapter struct {
 }
 
 // FindPlatformAccountByID is the depth-0 direct override.
-func (a *userStoreAdapter) FindPlatformAccountByID(_ int64) (*models.PlatformAccount, error) {
+func (a *userStoreAdapter) FindPlatformAccountByID(id int64) (*models.PlatformAccount, error) {
 	a.m.findPlatformAccountByIDCalls++
+	if a.m.platformAccounts != nil {
+		return a.m.platformAccounts[id], nil
+	}
+	if a.m.findPlatformAccountByIDResult != nil && a.m.findPlatformAccountByIDResult.ID != id {
+		return nil, nil
+	}
 	return a.m.findPlatformAccountByIDResult, a.m.findPlatformAccountByIDErr
 }
 

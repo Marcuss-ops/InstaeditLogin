@@ -54,20 +54,21 @@ type AuthHandlers struct {
 // AuthModuleDeps is the narrow set of dependencies the auth module
 // needs to mount its routes.
 type AuthModuleDeps struct {
-	AuthEmailSvc            AuthEmailStore
-	TeamStore               TeamStore
-	WebhookStore            WebhookStore
-	RateLimitSvc            *services.RateLimitService
-	AuthMiddleware          func(http.Handler) http.Handler
-	ApiKeyAuthMiddleware    func(http.Handler) http.Handler
-	Protected               func(http.HandlerFunc) http.HandlerFunc
-	CsrfConfig              func() auth.CSRFConfig
-	OAuthStartLimiter       func(http.Handler) http.Handler
-	OAuthSessionRedirect    func(http.HandlerFunc) http.HandlerFunc
-	RegisterAuthEmailRoutes func()
-	RegisterTeamRoutes      func()
-	RegisterWebhookRoutes   func()
-	Handlers                AuthHandlers
+	AuthEmailSvc                  AuthEmailStore
+	TeamStore                     TeamStore
+	WebhookStore                  WebhookStore
+	RateLimitSvc                  *services.RateLimitService
+	AuthMiddleware                func(http.Handler) http.Handler
+	ApiKeyAuthMiddleware          func(http.Handler) http.Handler
+	Protected                     func(http.HandlerFunc) http.HandlerFunc
+	ProtectedWithAPIKeyPermission func(string, http.HandlerFunc) http.HandlerFunc
+	CsrfConfig                    func() auth.CSRFConfig
+	OAuthStartLimiter             func(http.Handler) http.Handler
+	OAuthSessionRedirect          func(http.HandlerFunc) http.HandlerFunc
+	RegisterAuthEmailRoutes       func()
+	RegisterTeamRoutes            func()
+	RegisterWebhookRoutes         func()
+	Handlers                      AuthHandlers
 }
 
 // AuthModule mounts authentication, sessions, accounts, workspaces,
@@ -112,6 +113,12 @@ func (m *AuthModule) handleMe(w http.ResponseWriter, req *http.Request) {
 }
 
 func (m *AuthModule) Register(mux chi.Router) {
+	protectedWithPermission := func(permission string, handler http.HandlerFunc) http.HandlerFunc {
+		if m.deps.ProtectedWithAPIKeyPermission != nil {
+			return m.deps.ProtectedWithAPIKeyPermission(permission, handler)
+		}
+		return m.deps.Protected(handler)
+	}
 	if m.deps.AuthEmailSvc != nil {
 		m.deps.RegisterAuthEmailRoutes()
 	}
@@ -167,10 +174,10 @@ func (m *AuthModule) Register(mux chi.Router) {
 		sr.Get("/{id}", m.deps.Protected(m.deps.Handlers.GetWorkspace))
 		sr.Delete("/{id}", m.deps.Protected(m.deps.Handlers.DeleteWorkspace))
 		sr.Post("/{id}/switch", m.deps.Protected(m.deps.Handlers.SwitchWorkspace))
-		sr.Post("/{id}/channels", m.deps.Protected(m.deps.Handlers.AttachWorkspaceChannel))
-		sr.Get("/{id}/channels", m.deps.Protected(m.deps.Handlers.ListWorkspaceChannels))
-		sr.Patch("/{id}/channels/{accountId}", m.deps.Protected(m.deps.Handlers.UpdateWorkspaceChannel))
-		sr.Delete("/{id}/channels/{accountId}", m.deps.Protected(m.deps.Handlers.DetachWorkspaceChannel))
+		sr.Post("/{id}/channels", protectedWithPermission("accounts", m.deps.Handlers.AttachWorkspaceChannel))
+		sr.Get("/{id}/channels", protectedWithPermission("read", m.deps.Handlers.ListWorkspaceChannels))
+		sr.Patch("/{id}/channels/{accountId}", protectedWithPermission("accounts", m.deps.Handlers.UpdateWorkspaceChannel))
+		sr.Delete("/{id}/channels/{accountId}", protectedWithPermission("accounts", m.deps.Handlers.DetachWorkspaceChannel))
 	})
 
 	mux.Route("/api/v1/api-keys", func(sr chi.Router) {

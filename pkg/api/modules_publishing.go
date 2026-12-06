@@ -58,7 +58,11 @@ func NewPublishingModule(deps PublishingModuleDeps) RouteModule {
 var _ RouteModule = (*PublishingModule)(nil)
 
 func (m *PublishingModule) Register(mux chi.Router) {
-	mux.Get("/api/v1/publishing/targets", m.deps.Protected(m.deps.ListPublishingTargets))
+	listPublishingTargets := m.deps.Protected(m.deps.ListPublishingTargets)
+	if m.deps.ProtectedWithAPIKeyPermission != nil {
+		listPublishingTargets = m.deps.ProtectedWithAPIKeyPermission("read", m.deps.ListPublishingTargets)
+	}
+	mux.Get("/api/v1/publishing/targets", listPublishingTargets)
 	getPostTarget := m.deps.Protected(m.deps.GetPostTarget)
 	if m.deps.ProtectedWithAPIKeyPermission != nil {
 		getPostTarget = m.deps.ProtectedWithAPIKeyPermission("write", m.deps.GetPostTarget)

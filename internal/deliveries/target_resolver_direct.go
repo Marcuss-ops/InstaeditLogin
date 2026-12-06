@@ -16,6 +16,14 @@ func (r *TargetResolver) resolveChannelTarget(ctx context.Context, req ResolveRe
 	// Step 1 — resolve platform_account_id from the discriminator.
 	accountID, err := r.resolveAccountIDForChannel(ctx, req.WorkspaceID, req.Platform, t)
 	if err != nil {
+		if errors.Is(err, ErrChannelNameAmbiguous) {
+			return &ResolveResult{
+				Valid:           false,
+				ErrorCode:       ErrCodeChannelNameAmbiguous,
+				Message:         err.Error(),
+				ResolvedTargets: []ResolvedTargetEntry{},
+			}, nil
+		}
 		return &ResolveResult{
 			Valid:           false,
 			ErrorCode:       ErrCodeTargetNotAvailable,
@@ -122,6 +130,7 @@ func (r *TargetResolver) resolveAccountIDForChannel(
 	if err != nil {
 		return 0, errors.New("workspace channels list failed")
 	}
+	matchedAccountID := int64(0)
 	for _, ch := range channels {
 		pa, err := r.deps.UserStore.FindPlatformAccountByID(ch.PlatformAccountID)
 		if err != nil || pa == nil {
@@ -130,12 +139,19 @@ func (r *TargetResolver) resolveAccountIDForChannel(
 		if pa.Platform != platform {
 			continue
 		}
-		if t.ChannelID != "" && pa.PlatformUserID == t.ChannelID {
-			return ch.PlatformAccountID, nil
+		matches := false
+		if t.ChannelID != "" {
+			matches = pa.PlatformUserID == t.ChannelID
+		} else if t.ChannelName != "" {
+			matches = strings.EqualFold(strings.TrimSpace(pa.Username), strings.TrimSpace(t.ChannelName))
 		}
-		if t.ChannelName != "" && strings.EqualFold(strings.TrimSpace(pa.Username), strings.TrimSpace(t.ChannelName)) {
-			return ch.PlatformAccountID, nil
+		if !matches {
+			continue
 		}
+		if matchedAccountID != 0 && matchedAccountID != ch.PlatformAccountID {
+			return 0, fmt.Errorf("%w: %q in workspace %d", ErrChannelNameAmbiguous, strings.TrimSpace(t.ChannelName), workspaceID)
+		}
+		matchedAccountID = ch.PlatformAccountID
 	}
-	return 0, nil
+	return matchedAccountID, nil
 }

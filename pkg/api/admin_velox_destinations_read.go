@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/Marcuss-ops/InstaeditLogin/internal/auth"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
 )
 
@@ -82,6 +83,10 @@ func (m *IntegrationsModule) handleListIntegrationVeloxDestinations(w http.Respo
 	workspaceID, err := strconv.ParseInt(wsIDStr, 10, 64)
 	if err != nil || workspaceID <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid workspace_id")
+		return
+	}
+	if !apiKeyCanAccessWorkspace(auth.IdentityFromContext(req.Context()), workspaceID) {
+		writeError(w, http.StatusNotFound, "workspace not found")
 		return
 	}
 
@@ -163,6 +168,10 @@ func (m *IntegrationsModule) handleGetIntegrationVeloxDestination(w http.Respons
 		return
 	}
 	if dest == nil {
+		writeError(w, http.StatusNotFound, "destination not found")
+		return
+	}
+	if !apiKeyCanAccessWorkspace(auth.IdentityFromContext(req.Context()), dest.WorkspaceID) {
 		writeError(w, http.StatusNotFound, "destination not found")
 		return
 	}

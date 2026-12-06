@@ -115,12 +115,13 @@ func (r *Router) Setup() http.Handler {
 		LaunchTokenIssuer:     r.editorLaunchTokenIssuer,
 	}))
 	reg.Register(NewIntegrationsModule(IntegrationsModuleDeps{
-		ExternalDestinationStore: r.externalDestinations,
-		WorkspaceStore:           r.workspaceStore,
-		UserStore:                r.userRepo,
-		AuditLogStore:            r.auditLogStore,
-		AuthMiddleware:           r.authMiddleware,
-		CSRFMiddleware:           r.csrfMiddleware,
+		ExternalDestinationStore:      r.externalDestinations,
+		WorkspaceStore:                r.workspaceStore,
+		UserStore:                     r.userRepo,
+		AuditLogStore:                 r.auditLogStore,
+		AuthMiddleware:                r.authMiddleware,
+		CSRFMiddleware:                r.csrfMiddleware,
+		ProtectedWithAPIKeyPermission: r.protectedWithAPIKeyPermission,
 	}))
 	// Marketing strategy-call funnel (POST /api/v1/booking_events).
 	// Anonymous (no JWT, no CSRF); layered with per-IP rate-limit +
@@ -170,19 +171,20 @@ func (r *Router) Setup() http.Handler {
 		authMiddleware = r.auth.Middleware
 	}
 	reg.Register(NewAuthModule(AuthModuleDeps{
-		AuthEmailSvc:            r.authEmailSvc,
-		TeamStore:               r.teamStore,
-		WebhookStore:            r.webhookStore,
-		RateLimitSvc:            r.rateLimitSvc,
-		AuthMiddleware:          authMiddleware,
-		ApiKeyAuthMiddleware:    apiKeyAuthMw,
-		Protected:               r.protected,
-		CsrfConfig:              r.csrfConfig,
-		OAuthStartLimiter:       OAuthStartLimitIfConfigured(r.rateLimitSvc, r.trustedProxies),
-		OAuthSessionRedirect:    r.oauthSessionRedirect,
-		RegisterAuthEmailRoutes: r.registerAuthEmailRoutes,
-		RegisterTeamRoutes:      r.registerTeamRoutes,
-		RegisterWebhookRoutes:   r.registerWebhookRoutes,
+		AuthEmailSvc:                  r.authEmailSvc,
+		TeamStore:                     r.teamStore,
+		WebhookStore:                  r.webhookStore,
+		RateLimitSvc:                  r.rateLimitSvc,
+		AuthMiddleware:                authMiddleware,
+		ApiKeyAuthMiddleware:          apiKeyAuthMw,
+		Protected:                     r.protected,
+		ProtectedWithAPIKeyPermission: r.protectedWithAPIKeyPermission,
+		CsrfConfig:                    r.csrfConfig,
+		OAuthStartLimiter:             OAuthStartLimitIfConfigured(r.rateLimitSvc, r.trustedProxies),
+		OAuthSessionRedirect:          r.oauthSessionRedirect,
+		RegisterAuthEmailRoutes:       r.registerAuthEmailRoutes,
+		RegisterTeamRoutes:            r.registerTeamRoutes,
+		RegisterWebhookRoutes:         r.registerWebhookRoutes,
 		Handlers: AuthHandlers{Login: r.handleLogin,
 			Callback:                      r.handleCallback,
 			ExchangeCode:                  r.handleExchangeCode,

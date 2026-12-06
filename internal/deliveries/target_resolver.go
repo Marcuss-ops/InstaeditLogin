@@ -183,18 +183,20 @@ type ResolvedTargetEntry struct {
 
 // Error code taxonomy — shared with the resolve-target handler.
 const (
-	ErrCodeTargetNotAvailable = "TARGET_NOT_AVAILABLE"
-	ErrCodeGroupEmpty         = "GROUP_EMPTY"
-	ErrCodeBlockedAuth        = "BLOCKED_AUTH"
+	ErrCodeTargetNotAvailable   = "TARGET_NOT_AVAILABLE"
+	ErrCodeGroupEmpty           = "GROUP_EMPTY"
+	ErrCodeBlockedAuth          = "BLOCKED_AUTH"
+	ErrCodeChannelNameAmbiguous = "CHANNEL_NAME_AMBIGUOUS"
 )
 
 // Sentinel errors for the SavedDestination path (used by the
 // validate handler to map to 404).
 var (
-	ErrDestinationNotFound = errors.New("destination not found")
-	ErrWorkspaceNotFound   = errors.New("workspace not found")
-	ErrAccountNotFound     = errors.New("platform_account not found")
-	ErrAccountNotEligible  = errors.New("platform_account not eligible")
+	ErrDestinationNotFound  = errors.New("destination not found")
+	ErrWorkspaceNotFound    = errors.New("workspace not found")
+	ErrAccountNotFound      = errors.New("platform_account not found")
+	ErrAccountNotEligible   = errors.New("platform_account not eligible")
+	ErrChannelNameAmbiguous = errors.New("channel name is ambiguous")
 )
 
 // ---------------------------------------------------------------------------

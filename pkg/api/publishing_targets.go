@@ -1,8 +1,11 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"sort"
 	"strconv"
+	"time"
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/auth"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
@@ -19,14 +22,24 @@ type publishingTargetsResponse struct {
 }
 
 type publishingChannelOption struct {
-	Type              string `json:"type"`
-	PlatformAccountID int64  `json:"platform_account_id"`
-	ChannelID         string `json:"channel_id"`
-	ChannelName       string `json:"channel_name"`
-	Status            string `json:"status"`
-	AccountState      string `json:"account_state"`
-	IsPublishable     bool   `json:"is_publishable"`
-	Enabled           bool   `json:"enabled"`
+	Type                  string     `json:"type"`
+	PlatformAccountID     int64      `json:"platform_account_id"`
+	ChannelID             string     `json:"channel_id"`
+	ChannelName           string     `json:"channel_name"`
+	Status                string     `json:"status"`
+	AccountState          string     `json:"account_state"`
+	IsPublishable         bool       `json:"is_publishable"`
+	Enabled               bool       `json:"enabled"`
+	LastPublishedAt       *time.Time `json:"last_published_at,omitempty"`
+	LastPublishedTitle    string     `json:"last_published_title,omitempty"`
+	LastPublishedVideoID  string     `json:"last_published_video_id,omitempty"`
+	LastPublishedURL      string     `json:"last_published_url,omitempty"`
+	ExternalDestinationID string     `json:"external_destination_id,omitempty"`
+	VeloxDestinationID    string     `json:"velox_destination_id,omitempty"`
+}
+
+type workspacePublishingHistoryReader interface {
+	LatestPublishedByAccount(context.Context, int64) (map[int64]models.PublishedAccountPost, error)
 }
 
 type publishingGroupOption struct {
@@ -80,6 +93,31 @@ func (r *Router) handleListPublishingTargets(w http.ResponseWriter, req *http.Re
 		writeError(w, http.StatusInternalServerError, "failed to list YouTube channels: "+err.Error())
 		return
 	}
+	var latestPublished map[int64]models.PublishedAccountPost
+	if history, ok := r.postStore.(workspacePublishingHistoryReader); ok {
+		latestPublished, err = history.LatestPublishedByAccount(req.Context(), workspaceID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load channel publishing history")
+			return
+		}
+	}
+	destinationByAccount := make(map[int64]string)
+	if r.externalDestinations != nil {
+		destinations, listErr := r.externalDestinations.ListByWorkspace(req.Context(), workspaceID, true)
+		if listErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load channel publishing destinations")
+			return
+		}
+		sort.Slice(destinations, func(i, j int) bool { return destinations[i].ID < destinations[j].ID })
+		for _, destination := range destinations {
+			if destination.SourceSystem != veloxIntegrationSourceSystem || !destination.Enabled || destination.PlatformAccountID <= 0 {
+				continue
+			}
+			if _, exists := destinationByAccount[destination.PlatformAccountID]; !exists {
+				destinationByAccount[destination.PlatformAccountID] = destination.ID
+			}
+		}
+	}
 
 	byAccountID := make(map[int64]*models.PlatformAccount, len(accounts))
 	for _, account := range accounts {
@@ -92,33 +130,42 @@ func (r *Router) handleListPublishingTargets(w http.ResponseWriter, req *http.Re
 	availableAccountIDs := make(map[int64]struct{}, len(bindings))
 	channelIDByAccountID := make(map[int64]string, len(bindings))
 	for _, binding := range bindings {
-		if !binding.Enabled {
-			continue
-		}
 		account := byAccountID[binding.PlatformAccountID]
 		if account == nil {
 			continue
 		}
-		state, publishable := classifyAccountStatus(account.Status)
-		if !publishable {
-			continue
-		}
+		state, accountPublishable := classifyAccountStatus(account.Status)
 		channelName := account.Username
 		if channelName == "" {
 			channelName = account.PlatformUserID
 		}
-		channels = append(channels, publishingChannelOption{
+		channel := publishingChannelOption{
 			Type:              "channel",
 			PlatformAccountID: account.ID,
 			ChannelID:         account.PlatformUserID,
 			ChannelName:       channelName,
 			Status:            account.Status,
 			AccountState:      string(state),
-			IsPublishable:     publishable,
+			IsPublishable:     accountPublishable && binding.Enabled && destinationByAccount[account.ID] != "",
 			Enabled:           binding.Enabled,
-		})
-		availableAccountIDs[account.ID] = struct{}{}
-		channelIDByAccountID[account.ID] = account.PlatformUserID
+		}
+		if last, ok := latestPublished[account.ID]; ok {
+			channel.LastPublishedAt = last.PublishedAt
+			channel.LastPublishedTitle = last.Title
+			channel.LastPublishedVideoID = last.VideoID
+			if last.VideoID != "" {
+				channel.LastPublishedURL = "https://www.youtube.com/watch?v=" + last.VideoID
+			}
+		}
+		if externalID := destinationByAccount[account.ID]; externalID != "" {
+			channel.ExternalDestinationID = externalID
+			channel.VeloxDestinationID = "instaedit_" + externalID
+		}
+		channels = append(channels, channel)
+		if channel.IsPublishable {
+			availableAccountIDs[account.ID] = struct{}{}
+			channelIDByAccountID[account.ID] = account.PlatformUserID
+		}
 	}
 
 	groupRows, err := r.groupStore.ListByWorkspaceWithAccounts(workspaceID)

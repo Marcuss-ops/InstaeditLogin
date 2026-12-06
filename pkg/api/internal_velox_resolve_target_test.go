@@ -189,6 +189,30 @@ func TestResolveTarget_MissingAuthHeader(t *testing.T) {
 	}
 }
 
+func TestResolveTarget_AmbiguousChannelNameReturnsConflict(t *testing.T) {
+	ws := &mockWorkspaceLookupResolve{
+		findByIDResult:     &models.Workspace{ID: 42},
+		findChannelResult:  &models.WorkspaceChannel{WorkspaceID: 42, Enabled: true},
+		listChannelsResult: []models.WorkspaceChannel{{WorkspaceID: 42, PlatformAccountID: 101, Enabled: true}, {WorkspaceID: 42, PlatformAccountID: 102, Enabled: true}},
+	}
+	user := &mockUserLookup{platformAccounts: map[int64]*models.PlatformAccount{
+		101: {ID: 101, Platform: models.PlatformYouTube, Username: "News", Status: models.AccountStatusActive},
+		102: {ID: 102, Platform: models.PlatformYouTube, Username: " news ", Status: models.AccountStatusActive},
+	}}
+	w := runResolveTarget(t, &mockGroupLookup{}, ws, user, testVeloxAPIToken,
+		`{"workspace_id":42,"platform":"youtube","target":{"type":"channel","channel_name":"NEWS"}}`, "Bearer "+testVeloxAPIToken)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("ambiguous name status=%d body=%s, want 409", w.Code, w.Body.String())
+	}
+	var response VeloxResolveTargetResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.ErrorCode != "CHANNEL_NAME_AMBIGUOUS" {
+		t.Fatalf("error_code=%q, want CHANNEL_NAME_AMBIGUOUS", response.ErrorCode)
+	}
+}
+
 func TestResolveTarget_WrongToken(t *testing.T) {
 	ws := &mockWorkspaceLookupResolve{}
 	user := &mockUserLookup{}

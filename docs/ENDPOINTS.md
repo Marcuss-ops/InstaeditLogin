@@ -34,6 +34,10 @@ Providers: `meta`, `tiktok`, `twitter`, `youtube`, `linkedin`.
 | DELETE | `/api/v1/accounts/{id}/oauth-grant` | Revoke a Google account and every channel sharing its grant (YouTube only); 204 on success |
 | DELETE | `/api/v1/accounts/{id}/data` | Permanent account deletion / tombstone: `status=deleted`, `username=[deleted]`, `metadata={}` (row kept for FK integrity of historical publications), removal from groups/workspace channels/snapshots, future jobs cancelled, Google grant revoked + tokens/`oauth_connections` removed only when this is the last active channel of the grant; 204 on success |
 
+Social accounts are connected through the user OAuth session and provider
+consent. Machine clients use a workspace API key after an account has been
+connected; the key does not replace the user's OAuth consent.
+
 ## Workspaces
 
 | Method | Path | Description |
@@ -42,15 +46,20 @@ Providers: `meta`, `tiktok`, `twitter`, `youtube`, `linkedin`.
 | GET | `/api/v1/workspaces` | List workspaces |
 | GET | `/api/v1/workspaces/{id}` | Get workspace |
 | DELETE | `/api/v1/workspaces/{id}` | Delete workspace |
-| POST | `/api/v1/workspaces/{id}/channels` | Attach a platform_account to the workspace (P0#4, idempotent UPSERT) |
-| GET | `/api/v1/workspaces/{id}/channels` | List channels bound to the workspace |
-| PATCH | `/api/v1/workspaces/{id}/channels/{accountId}` | Update a binding's `group_name` / `enabled` flag |
-| DELETE | `/api/v1/workspaces/{id}/channels/{accountId}` | Detach a platform_account from the workspace |
+| POST | `/api/v1/workspaces/{id}/channels` | Attach a platform_account to the workspace (P0#4, idempotent UPSERT); JWT or API key with `accounts` permission |
+| GET | `/api/v1/workspaces/{id}/channels` | List channels bound to the workspace; JWT or workspace API key with `read` permission |
+| PATCH | `/api/v1/workspaces/{id}/channels/{accountId}` | Update a binding's `group_name` / `enabled` flag; JWT or API key with `accounts` permission |
+| DELETE | `/api/v1/workspaces/{id}/channels/{accountId}` | Detach a platform_account from the workspace; JWT or API key with `accounts` permission |
+
+API-key requests are additionally restricted to the key's own workspace.
+Use the channel list to obtain stable `platform_account_id` values; never
+select a publishing target by display name.
 
 ## Posts
 
 | Method | Path | Description |
 |--------|------|-------------|
+| GET | `/api/v1/publishing/targets?workspace_id={id}` | List workspace YouTube channel rows (including blocked/reauth rows so clients can show their state) and groups; channel entries include IDs, name, auth/publishability, last publication (`last_published_at`, title, video ID, URL), external destination ID and Velox `velox_destination_id` when configured; JWT or workspace API key with `read` permission |
 | POST | `/api/v1/posts` | Create post + targets (201). Body: `workspace_id`, `content.{title,caption,media[],language}`, `status` (`draft`/`queued`), `publish_at` (ISO 8601, cap `PUBLISH_HORIZON_DAYS`), `targets[{platform_account_id}]`; media are `asset_id` refs to presigned-uploaded assets; optional `Idempotency-Key` header |
 | GET | `/api/v1/posts` | List posts (paginated) |
 | GET | `/api/v1/posts/workspace/{wid}` | List posts by workspace (paginated, cursor) |
@@ -71,18 +80,50 @@ Providers: `meta`, `tiktok`, `twitter`, `youtube`, `linkedin`.
 | GET | `/api/v1/post-targets/{id}` | Get single target status: `status`, `attempt_count`, `next_retry_at`, `error_message`, `published_at`, `platform_post_id`, `privacy`, `made_for_kids` |
 | POST | `/api/v1/post-targets/{id}/retry` | Retry a failed target → `queued` |
 
+Machine clients create posts with the `write` permission and trigger
+publication with `publish`. Media upload requires `media`. These keys
+are workspace-scoped.
+
 Publishing is a two-step flow: `POST /api/v1/posts` creates the post with its
 targets (201, async — the publish worker claims the queued targets), then
 `POST /api/v1/posts/{id}/publish` triggers immediate publishing (or set
 `publish_at` at create-time to schedule). Poll `GET /api/v1/post-targets/{id}`
-for per-target progress. All of these routes require JWT auth and enforce
-workspace isolation (cross-owner access → 404).
+for per-target progress. Browser requests use the JWT session; machine clients
+use workspace API keys with the route permissions above. Requests remain
+workspace-scoped.
 
 ## Storage
 
 | Method | Path | Description |
 |--------|------|-------------|
 | POST | `/api/v1/storage/upload-url` | Request presigned upload URL |
+
+## Velox destinations
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/v1/integrations/velox/destinations` | Save a workspace channel as a Velox destination; JWT or API key with `accounts` permission |
+| GET | `/api/v1/integrations/velox/destinations?workspace_id={id}` | List saved destinations; JWT or workspace API key with `read` permission |
+| GET | `/api/v1/integrations/velox/destinations/{id}` | Read one destination; JWT or API key with `read` permission |
+| PATCH | `/api/v1/integrations/velox/destinations/{id}` | Update destination defaults/enabled state; JWT or API key with `accounts` permission |
+| DELETE | `/api/v1/integrations/velox/destinations/{id}` | Remove a destination; JWT or API key with `accounts` permission |
+
+The destination response contains an opaque `external_destination_id`.
+Velox uses that ID for delivery; it does not receive OAuth tokens.
+
+## API keys
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/v1/api-keys/` | Create a workspace-scoped key. The plaintext is returned once. |
+| GET | `/api/v1/api-keys/` | List keys (prefix and metadata only) |
+| GET | `/api/v1/api-keys/{id}` | Read key metadata |
+| DELETE | `/api/v1/api-keys/{id}` | Revoke a key |
+| POST | `/api/v1/api-keys/{id}/rotate` | Rotate a key; new plaintext is returned once |
+
+For a machine client that needs to select and publish to saved channels,
+grant only the required permissions, typically `read`, `accounts`,
+`media`, `write`, and `publish`. Keep `admin` off client keys.
 
 ## Internal /internal/v1 contract
 
@@ -93,8 +134,10 @@ Base path: `/internal/v1`
 | Method | Path | Description |
 |--------|------|-------------|
 | POST | `/internal/v1/destinations/{id}/validate` | Validate that a Velox-resolved destination is publishable (enabled, workspace active, platform_account not reauth_required) |
-| POST | `/internal/v1/deliveries` | Accept a Velox delivery; idempotent by `Idempotency-Key` header + payload SHA (currently TBD; planned for Phase 2) |
-| GET | `/internal/v1/deliveries/{id}` | Fetch delivery state (planned for Phase 2) |
+| POST | `/internal/v1/destinations/resolve-target` | Resolve a workspace channel or group into stable account and destination IDs; `target.type=catalog` returns channel capabilities, account/binding state and resolved groups for the requested platform |
+| POST | `/internal/v1/deliveries` | Accept an artifact delivery from Velox idempotently |
+| GET | `/internal/v1/deliveries/{id}` | Fetch delivery state |
+| POST | `/internal/v1/thumbnail-sessions` | Provision a YouTube editor session after private upload |
 
 ### Authentication
 

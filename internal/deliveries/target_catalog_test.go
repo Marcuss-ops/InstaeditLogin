@@ -2,10 +2,29 @@ package deliveries
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
 )
+
+func TestResolveAccountIDForChannelRejectsAmbiguousNames(t *testing.T) {
+	resolver := NewTargetResolver(TargetResolverDeps{
+		WorkspaceStore: &catalogWorkspaceStore{channels: []models.WorkspaceChannel{
+			{WorkspaceID: 42, PlatformAccountID: 101, Enabled: true},
+			{WorkspaceID: 42, PlatformAccountID: 102, Enabled: true},
+		}},
+		UserStore: &catalogUserStore{accounts: map[int64]*models.PlatformAccount{
+			101: {ID: 101, Platform: models.PlatformYouTube, Username: "News"},
+			102: {ID: 102, Platform: models.PlatformYouTube, Username: " news "},
+		}},
+	})
+
+	_, err := resolver.resolveAccountIDForChannel(context.Background(), 42, models.PlatformYouTube, TargetDescriptor{Type: "channel", ChannelName: "NEWS"})
+	if !errors.Is(err, ErrChannelNameAmbiguous) {
+		t.Fatalf("resolve error=%v, want ErrChannelNameAmbiguous", err)
+	}
+}
 
 type catalogWorkspaceStore struct {
 	workspace *models.Workspace

@@ -73,6 +73,14 @@ func (r *Router) requireWorkspaceOwnership(w http.ResponseWriter, req *http.Requ
 	if !ok {
 		return false, nil
 	}
+	// Machine credentials are tenant-bound to one workspace. Enforce the
+	// key's scope here as well as its permission so a key cannot use its
+	// owner's user ID to reach another workspace owned by that person.
+	if identity := auth.IdentityFromContext(req.Context()); identity != nil &&
+		identity.IsAPIKey() && identity.WorkspaceID() != workspaceID {
+		writeError(w, http.StatusNotFound, "workspace not found")
+		return false, nil
+	}
 	if r.workspaceStore == nil {
 		writeError(w, http.StatusNotImplemented, "workspaces not configured on this server")
 		return false, nil

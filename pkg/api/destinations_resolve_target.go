@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
+	"strings"
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/deliveries"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
@@ -30,6 +32,7 @@ type VeloxResolveTargetResponse struct {
 	Valid           bool                       `json:"valid"`
 	DestinationID   string                     `json:"destination_id,omitempty"`
 	ResolvedTargets []VeloxResolvedTargetEntry `json:"resolved_targets"`
+	ResolvedGroups  []VeloxResolvedGroup       `json:"resolved_groups,omitempty"`
 	ErrorCode       string                     `json:"error_code,omitempty"`
 	Message         string                     `json:"message,omitempty"`
 }
@@ -37,17 +40,43 @@ type VeloxResolveTargetResponse struct {
 // Catalog-only fields are pointers with omitempty so existing channel/group
 // validation responses preserve their previous wire shape.
 type VeloxResolvedTargetEntry struct {
-	PlatformAccountID     int64                              `json:"platform_account_id"`
-	Platform              string                             `json:"platform"`
-	ChannelID             string                             `json:"channel_id"`
-	ChannelName           string                             `json:"channel_name,omitempty"`
-	ExternalDestinationID string                             `json:"external_destination_id,omitempty"`
-	Status                string                             `json:"status"`
-	Enabled               bool                               `json:"enabled"`
-	CanPost               *bool                              `json:"can_post,omitempty"`
-	BlockReason           string                             `json:"block_reason,omitempty"`
-	Capabilities          *deliveries.PublishingCapabilities `json:"capabilities,omitempty"`
-	TargetErrorCode       string                             `json:"target_error_code,omitempty"`
+	PlatformAccountID       int64                              `json:"platform_account_id"`
+	Platform                string                             `json:"platform"`
+	ChannelID               string                             `json:"channel_id"`
+	ChannelName             string                             `json:"channel_name,omitempty"`
+	ExternalDestinationID   string                             `json:"external_destination_id,omitempty"`
+	Status                  string                             `json:"status"`
+	Enabled                 bool                               `json:"enabled"`
+	AccountActive           *bool                              `json:"account_active,omitempty"`
+	WorkspaceBindingEnabled *bool                              `json:"workspace_binding_enabled,omitempty"`
+	CanPost                 *bool                              `json:"can_post,omitempty"`
+	BlockReason             string                             `json:"block_reason,omitempty"`
+	Capabilities            *deliveries.PublishingCapabilities `json:"capabilities,omitempty"`
+	TargetErrorCode         string                             `json:"target_error_code,omitempty"`
+}
+
+type VeloxResolvedGroupMember struct {
+	WorkspaceID             int64                             `json:"workspace_id"`
+	PlatformAccountID       int64                             `json:"platform_account_id"`
+	ExternalDestinationID   string                            `json:"external_destination_id"`
+	Enabled                 bool                              `json:"enabled"`
+	CanPost                 bool                              `json:"can_post"`
+	AccountActive           bool                              `json:"account_active"`
+	WorkspaceBindingEnabled bool                              `json:"workspace_binding_enabled"`
+	Capabilities            deliveries.PublishingCapabilities `json:"capabilities"`
+}
+
+type VeloxResolvedGroup struct {
+	WorkspaceID            int64                      `json:"workspace_id"`
+	GroupID                int64                      `json:"group_id"`
+	Name                   string                     `json:"name"`
+	ParentGroupID          *int64                     `json:"parent_group_id,omitempty"`
+	MemberCount            int                        `json:"member_count"`
+	PublishableMemberCount int                        `json:"publishable_member_count"`
+	Status                 string                     `json:"status"`
+	CanPost                bool                       `json:"can_post"`
+	BlockReason            string                     `json:"block_reason,omitempty"`
+	Members                []VeloxResolvedGroupMember `json:"members"`
 }
 
 func (m *VeloxModule) handleResolveTargetInternalDestination(w http.ResponseWriter, req *http.Request) {
@@ -84,10 +113,17 @@ func (m *VeloxModule) handleResolveTargetInternalDestination(w http.ResponseWrit
 			writeError(w, http.StatusInternalServerError, "target catalog resolution failed")
 			return
 		}
+		groups, err := convertCatalogGroups(m.deps.GroupStore, payload.WorkspaceID, payload.Platform, entries)
+		if err != nil {
+			slog.Error("velox target catalog: group list failed", "workspace_id", payload.WorkspaceID, "err", err)
+			writeError(w, http.StatusInternalServerError, "target catalog group resolution failed")
+			return
+		}
 		writeJSON(w, http.StatusOK, VeloxResolveTargetResponse{
 			Valid:           true,
 			DestinationID:   "instaedit_" + payload.Platform,
 			ResolvedTargets: convertCatalogEntries(entries),
+			ResolvedGroups:  groups,
 		})
 		return
 	}
@@ -109,7 +145,11 @@ func (m *VeloxModule) handleResolveTargetInternalDestination(w http.ResponseWrit
 		return
 	}
 	if !result.Valid {
-		writeJSON(w, http.StatusUnprocessableEntity, VeloxResolveTargetResponse{
+		status := http.StatusUnprocessableEntity
+		if result.ErrorCode == deliveries.ErrCodeChannelNameAmbiguous {
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, VeloxResolveTargetResponse{
 			Valid:           false,
 			ResolvedTargets: convertResolvedEntries(result.ResolvedTargets),
 			ErrorCode:       result.ErrorCode,
@@ -131,6 +171,10 @@ func convertCatalogEntries(in []deliveries.CatalogTargetEntry) []VeloxResolvedTa
 	out := make([]VeloxResolvedTargetEntry, len(in))
 	for i, catalogEntry := range in {
 		entry := convertResolvedEntry(catalogEntry.ResolvedTargetEntry)
+		accountActive := strings.EqualFold(strings.TrimSpace(entry.Status), string(models.AccountStatusActive))
+		bindingEnabled := entry.Enabled
+		entry.AccountActive = &accountActive
+		entry.WorkspaceBindingEnabled = &bindingEnabled
 		capabilities := deliveries.CapabilitiesForTarget(catalogEntry.ResolvedTargetEntry)
 		canPost := capabilities.UploadVideo && capabilities.Publish
 		entry.CanPost = &canPost
@@ -143,6 +187,68 @@ func convertCatalogEntries(in []deliveries.CatalogTargetEntry) []VeloxResolvedTa
 		out[i] = entry
 	}
 	return out
+}
+
+func convertCatalogGroups(groupStore GroupStore, workspaceID int64, platform string, entries []deliveries.CatalogTargetEntry) ([]VeloxResolvedGroup, error) {
+	if groupStore == nil {
+		return []VeloxResolvedGroup{}, nil
+	}
+	rows, err := groupStore.ListByWorkspaceWithAccounts(workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	byAccount := make(map[int64]deliveries.CatalogTargetEntry, len(entries))
+	for _, entry := range entries {
+		byAccount[entry.PlatformAccountID] = entry
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	out := make([]VeloxResolvedGroup, 0, len(rows))
+	for _, row := range rows {
+		accountIDs := append([]int64(nil), row.AccountIDs...)
+		sort.Slice(accountIDs, func(i, j int) bool { return accountIDs[i] < accountIDs[j] })
+		group := VeloxResolvedGroup{
+			WorkspaceID:   workspaceID,
+			GroupID:       row.ID,
+			Name:          row.Name,
+			ParentGroupID: row.ParentGroupID,
+			MemberCount:   len(accountIDs),
+			Status:        "blocked",
+			Members:       make([]VeloxResolvedGroupMember, 0, len(accountIDs)),
+		}
+		for _, accountID := range accountIDs {
+			entry, exists := byAccount[accountID]
+			if !exists || entry.Platform != platform {
+				continue
+			}
+			active := strings.EqualFold(strings.TrimSpace(entry.Status), string(models.AccountStatusActive))
+			canPost := active && entry.Enabled && entry.TargetErrorCode == "" && entry.ExternalDestinationID != ""
+			capabilities := deliveries.PublishingCapabilities{}
+			if canPost && platform == models.PlatformYouTube {
+				capabilities = deliveries.PublishingCapabilities{UploadVideo: true, SetThumbnail: true, Publish: true, Schedule: true}
+			}
+			group.Members = append(group.Members, VeloxResolvedGroupMember{
+				WorkspaceID:             workspaceID,
+				PlatformAccountID:       accountID,
+				ExternalDestinationID:   entry.ExternalDestinationID,
+				Enabled:                 entry.Enabled,
+				CanPost:                 canPost,
+				AccountActive:           active,
+				WorkspaceBindingEnabled: entry.Enabled,
+				Capabilities:            capabilities,
+			})
+			if canPost {
+				group.PublishableMemberCount++
+			}
+		}
+		group.CanPost = group.MemberCount > 0 && len(group.Members) == group.MemberCount && group.PublishableMemberCount == group.MemberCount
+		if group.CanPost {
+			group.Status = "active"
+		} else {
+			group.BlockReason = "one or more group channels are unavailable for publishing"
+		}
+		out = append(out, group)
+	}
+	return out, nil
 }
 
 func convertResolvedEntries(in []deliveries.ResolvedTargetEntry) []VeloxResolvedTargetEntry {
@@ -206,9 +312,9 @@ func validateResolveTargetRequest(payload *VeloxResolveTargetRequest) error {
 		// The structural channel/group rules are owned by the shared
 		// veloxcontract validator (single source of truth — previously
 		// duplicated here and in the canonical envelope with diverging
-		// semantics). This boundary demands an explicit identifier
-		// (platform_account_id or channel_id); channel_name-only targets
-		// are a canonical-envelope capability. Sentinel errors are
+		// semantics). A channel_name-only target resolves against this
+		// workspace's bound accounts; duplicate names are rejected as
+		// ambiguous. Sentinel errors are
 		// mapped back to this endpoint's legacy wire messages so the
 		// response text is byte-identical to the pre-consolidation
 		// contract.
@@ -218,11 +324,11 @@ func validateResolveTargetRequest(payload *VeloxResolveTargetRequest) error {
 			ChannelID:         target.ChannelID,
 			ChannelName:       target.ChannelName,
 			GroupID:           target.GroupID,
-		}, false)
+		}, true)
 		if err != nil {
 			switch {
 			case errors.Is(err, veloxcontract.ErrTargetChannelRequiresIdentifier):
-				return errors.New("target.type=channel requires platform_account_id OR channel_id")
+				return errors.New("target.type=channel requires platform_account_id, channel_id or channel_name")
 			case errors.Is(err, veloxcontract.ErrTargetChannelHasGroupFields):
 				return errors.New("target.type=channel cannot specify group_id")
 			case errors.Is(err, veloxcontract.ErrTargetGroupRequiresIdentifier):
