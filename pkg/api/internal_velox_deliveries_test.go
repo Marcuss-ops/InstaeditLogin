@@ -559,6 +559,48 @@ func firePostDeliveryRequest(t *testing.T, r *Router, body []byte, authHeader st
 	return w
 }
 
+func TestPostInternalDeliveryBatch_AcceptsEachDestinationIndependently(t *testing.T) {
+	store := newFakeDeliveryEnv()
+	destStore := &fakeDestinationEnv{rows: map[string]*models.ExternalDestination{
+		"extdst_01JABC": {ID: "extdst_01JABC", SourceSystem: "velox", Enabled: true},
+	}}
+	r := newPostVeloxTestRouter(t, store, destStore, "secret-token")
+	first := buildValidVeloxDeliveryRequest(t, "direct_001", "delivery_001")
+	second := buildValidVeloxDeliveryRequest(t, "direct_002", "delivery_002")
+	var firstReq, secondReq VeloxDeliverArtifactRequest
+	if err := json.Unmarshal(first, &firstReq); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(second, &secondReq); err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(veloxDeliveryBatchRequest{Deliveries: []VeloxDeliverArtifactRequest{firstReq, secondReq}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/velox/deliveries/batch", strings.NewReader(string(body)))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	req.Header.Set("Content-Type", "application/json")
+	resp := httptest.NewRecorder()
+	r.mux.ServeHTTP(resp, req)
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s, want 202", resp.Code, resp.Body.String())
+	}
+	var got veloxDeliveryBatchResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.AcceptedCount != 2 || got.FailedCount != 0 || len(got.Deliveries) != 2 {
+		t.Fatalf("batch response=%+v, want two accepted deliveries", got)
+	}
+	if got.Deliveries[0].SocialDeliveryID == "" || got.Deliveries[1].SocialDeliveryID == "" {
+		t.Fatalf("batch did not return both durable social delivery IDs: %+v", got.Deliveries)
+	}
+	if store.insertCallCount != 2 {
+		t.Fatalf("delivery insert calls=%d, want 2", store.insertCallCount)
+	}
+}
+
 // TestPostInternalDelivery_IdempotentReplay pins the spec invariant: SAME
 // idempotency_key + SAME raw_body SHA -> handler Insert returns the pre-seeded
 // record (mintedID != inserted.ID branch) -> 202 with already_exists=true. The

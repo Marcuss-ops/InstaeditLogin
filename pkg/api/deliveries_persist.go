@@ -29,12 +29,11 @@ import (
 //  4. On ErrIdempotencyConflict: emit a structured 409 with the
 //     conflict body (the same across both paths so callers can
 //     pattern-match on it).
-func (m *VeloxModule) persistInternalDelivery(w http.ResponseWriter, ctx context.Context, body []byte, veloxReq *VeloxDeliverArtifactRequest) {
+func (m *VeloxModule) persistInternalDelivery(ctx context.Context, body []byte, veloxReq *VeloxDeliverArtifactRequest) (int, any) {
 	mintedID, err := services.GenerateVeloxDeliveryID()
 	if err != nil {
 		slog.Error("velox deliver: id mint failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "id mint failed")
-		return
+		return http.StatusInternalServerError, map[string]string{"error": "id mint failed"}
 	}
 
 	delivery := &models.ExternalDelivery{
@@ -73,18 +72,16 @@ func (m *VeloxModule) persistInternalDelivery(w http.ResponseWriter, ctx context
 				"idempotency_key", veloxReq.IdempotencyKey,
 				"existing_social_delivery_id", existingID,
 			)
-			writeJSON(w, http.StatusConflict, VeloxDeliverArtifactConflictResponse{
+			return http.StatusConflict, VeloxDeliverArtifactConflictResponse{
 				Error:          "idempotency_key_conflict",
 				Code:           "idempotency_key_conflict",
 				IdempotencyKey: veloxReq.IdempotencyKey,
-			})
-			return
+			}
 		}
 		slog.Error("velox deliver: insert failed",
 			"err", err,
 			"idempotency_key", veloxReq.IdempotencyKey)
-		writeError(w, http.StatusInternalServerError, "delivery persist failed")
-		return
+		return http.StatusInternalServerError, map[string]string{"error": "delivery persist failed"}
 	}
 
 	alreadyExists := inserted.ID != mintedID
@@ -95,9 +92,9 @@ func (m *VeloxModule) persistInternalDelivery(w http.ResponseWriter, ctx context
 		"elapsed_ms", elapsed.Milliseconds(),
 	)
 
-	writeJSON(w, http.StatusAccepted, VeloxDeliverArtifactResponse{
+	return http.StatusAccepted, VeloxDeliverArtifactResponse{
 		SocialDeliveryID: inserted.ID,
 		Status:           "accepted",
 		AlreadyExists:    alreadyExists,
-	})
+	}
 }

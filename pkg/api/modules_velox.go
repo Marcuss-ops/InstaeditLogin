@@ -102,6 +102,10 @@ func (m *VeloxModule) Register(mux chi.Router) {
 			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleGetInternalDelivery)))
 		mux.Method(http.MethodPost, "/api/v1/velox/deliveries",
 			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleCreateInternalDelivery)))
+		mux.Method(http.MethodPost, "/internal/v1/deliveries/batch",
+			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleCreateInternalDeliveryBatch)))
+		mux.Method(http.MethodPost, "/api/v1/velox/deliveries/batch",
+			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleCreateInternalDeliveryBatch)))
 		mux.Method(http.MethodGet, "/api/v1/velox/deliveries/{id}",
 			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleGetInternalDelivery)))
 	}
