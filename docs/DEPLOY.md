@@ -67,6 +67,15 @@ the VPS and Compose network.
 The canonical process split is also available locally through `make dev`.
 The single-process compatibility wrapper is not part of this deployment path.
 
+The API rate limiter uses the requester's IP. Since public traffic reaches the
+API through host-managed Caddy and Docker's loopback-published port, set
+`TRUSTED_PROXIES` in the API environment to the exact Docker network gateway
+that appears as the API container's `RemoteAddr` (for example,
+`172.19.0.1/32` when confirmed with `docker network inspect`). Caddy supplies
+the original client address in `X-Forwarded-For`; the API only trusts that
+header from the configured proxy peer. Leaving this unset collapses proxied
+traffic into one shared rate-limit bucket. Do not trust broad private ranges.
+
 ### 1.2 DNS records
 
 Use the actual VPS address in place of `$VPS_IP`.
