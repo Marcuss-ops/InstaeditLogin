@@ -75,6 +75,17 @@ type youtubeLibraryThumbnail struct {
 // videos.list enriches the playlist ids with privacy, processing and thumbnail
 // metadata without using the expensive search.list endpoint.
 func (s *YouTubeOAuthService) ListEditableVideos(ctx context.Context, accessToken, channelID, pageToken string) (*YouTubeVideoPage, error) {
+	return s.listChannelVideos(ctx, accessToken, channelID, pageToken, false)
+}
+
+// ListPrivateVideos returns all private videos from the channel uploads
+// playlist, including uploads that YouTube is still processing. Unlike the
+// editor library, this audit view does not filter to processed uploads.
+func (s *YouTubeOAuthService) ListPrivateVideos(ctx context.Context, accessToken, channelID, pageToken string) (*YouTubeVideoPage, error) {
+	return s.listChannelVideos(ctx, accessToken, channelID, pageToken, true)
+}
+
+func (s *YouTubeOAuthService) listChannelVideos(ctx context.Context, accessToken, channelID, pageToken string, privateAudit bool) (*YouTubeVideoPage, error) {
 	if s == nil || s.httpClient == nil {
 		return nil, fmt.Errorf("youtube video library: service not configured")
 	}
@@ -146,7 +157,11 @@ func (s *YouTubeOAuthService) ListEditableVideos(ctx context.Context, accessToke
 		}
 		privacy := strings.ToLower(strings.TrimSpace(video.Status.PrivacyStatus))
 		uploadStatus := strings.ToLower(strings.TrimSpace(video.Status.UploadStatus))
-		if privacy == "public" || (privacy != "private" && privacy != "unlisted") || uploadStatus != "processed" {
+		if privateAudit {
+			if privacy != "private" {
+				continue
+			}
+		} else if privacy == "public" || (privacy != "private" && privacy != "unlisted") || uploadStatus != "processed" {
 			continue
 		}
 		thumbnailURL := video.Snippet.Thumbnails.Maxres.URL

@@ -27,6 +27,7 @@ func TestWorkerSpecs_PreserveLifecycleContract(t *testing.T) {
 		"metadata_generation",
 		"token_refresh_sweep",
 		"snapshot_refresh_sweep",
+		"worker_calendar_stale_sweep",
 	}
 	if len(specs) != len(wantNames) {
 		t.Fatalf("worker count = %d, want %d", len(specs), len(wantNames))
@@ -40,7 +41,7 @@ func TestWorkerSpecs_PreserveLifecycleContract(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"asset_cleanup", "metadata_generation", "token_refresh_sweep", "snapshot_refresh_sweep", "youtube_copyright_checker"} {
+	for _, name := range []string{"asset_cleanup", "metadata_generation", "token_refresh_sweep", "snapshot_refresh_sweep", "youtube_copyright_checker", "worker_calendar_stale_sweep"} {
 		for _, spec := range specs {
 			if spec.Name == name && spec.Critical {
 				t.Errorf("maintenance worker %q must remain non-critical", name)
@@ -48,7 +49,7 @@ func TestWorkerSpecs_PreserveLifecycleContract(t *testing.T) {
 		}
 	}
 	for _, spec := range specs {
-		if spec.Name != "asset_cleanup" && spec.Name != "metadata_generation" && spec.Name != "token_refresh_sweep" && spec.Name != "snapshot_refresh_sweep" && spec.Name != "youtube_copyright_checker" && !spec.Critical {
+		if spec.Name != "asset_cleanup" && spec.Name != "metadata_generation" && spec.Name != "token_refresh_sweep" && spec.Name != "snapshot_refresh_sweep" && spec.Name != "youtube_copyright_checker" && spec.Name != "worker_calendar_stale_sweep" && !spec.Critical {
 			t.Errorf("pipeline worker %q unexpectedly became non-critical", spec.Name)
 		}
 	}

@@ -55,6 +55,8 @@ func (r *Router) Setup() http.Handler {
 		VeloxAPIToken:            r.veloxAPIToken,
 		VeloxValidateRateLimiter: r.veloxValidateRateLimiter,
 		EditorBaseURL:            r.editorURL,
+		CredentialVault:          r.vault,
+		YouTubeService:           r.youTubeSvc,
 	})
 	reg.Register(veloxModule)
 	resolveDestination := func(ctx context.Context, workspaceID, _ int64, target veloxapi.PublicationTarget) (veloxapi.PublicationTarget, string, error) {

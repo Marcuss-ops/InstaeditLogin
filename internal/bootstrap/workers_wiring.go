@@ -50,11 +50,11 @@ func (a *App) registerWorkerSpecs() []worker.WorkerSpec {
 	return specs
 }
 
-// RunWorkers starts the 16 background workers (publish, reconcile,
+// RunWorkers starts the 17 background workers (publish, reconcile,
 // outbox, webhook, metrics, sessions_cleanup, asset_cleanup,
 // velox_downloader, upload, content_preparation, drive_batch_crawler,
 // youtube_processing_reconciler, youtube_copyright_checker, metadata_generation, token_refresh_sweep,
-// snapshot_refresh_sweep) under the shared WorkerRegistry. The registry handles startup, heartbeat
+// snapshot_refresh_sweep, worker_calendar_stale_sweep) under the shared WorkerRegistry. The registry handles startup, heartbeat
 // tracking, supervision, logging, and shutdown. A critical worker
 // that exits with a non-context error aborts the whole process by
 // returning the error from RunWorkers.

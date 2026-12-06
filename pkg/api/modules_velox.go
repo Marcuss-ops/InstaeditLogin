@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/Marcuss-ops/InstaeditLogin/internal/credentials"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/deliveries"
 )
 
@@ -31,7 +32,9 @@ type VeloxModuleDeps struct {
 	// deployed InstaEditor. It is intentionally empty when the editor
 	// is unavailable; handlers then return an empty editor_url rather
 	// than falling back to the InstaEdit frontend or a fabricated host.
-	EditorBaseURL string
+	EditorBaseURL   string
+	CredentialVault credentials.VaultAPI
+	YouTubeService  YouTubeOAuthService
 }
 
 // VeloxModule mounts the service-to-service /internal/v1 routes.
@@ -71,6 +74,8 @@ func (m *VeloxModule) Register(mux chi.Router) {
 	}
 	mux.Method(http.MethodPost, "/internal/v1/destinations/{id}/validate",
 		internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleValidateInternalDestination)))
+	mux.Method(http.MethodPost, "/api/v1/velox/destinations/{id}/validate",
+		internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleValidateInternalDestination)))
 	// Resolve-target is the body-based target-descriptor validator
 	// (POST /internal/v1/destinations/resolve-target) — gated on
 	// the per-feature nil-guard pattern: the route is registered
@@ -81,11 +86,23 @@ func (m *VeloxModule) Register(mux chi.Router) {
 	if m.deps.GroupStore != nil && m.deps.WorkspaceStore != nil && m.deps.UserStore != nil {
 		mux.Method(http.MethodPost, "/internal/v1/destinations/resolve-target",
 			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleResolveTargetInternalDestination)))
+		// The public reverse proxy deliberately blocks /internal/*. These
+		// narrow service-token aliases let the Master use the public API host.
+		mux.Method(http.MethodPost, "/api/v1/velox/destinations/resolve-target",
+			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleResolveTargetInternalDestination)))
+	}
+	if m.deps.ExternalDestinationStore != nil && m.deps.WorkspaceStore != nil && m.deps.UserStore != nil && m.deps.CredentialVault != nil && m.deps.YouTubeService != nil {
+		mux.Method(http.MethodGet, "/api/v1/velox/destinations/{id}/videos",
+			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleListDestinationVideos)))
 	}
 	if m.deps.ExternalDeliveryStore != nil {
 		mux.Method(http.MethodPost, "/internal/v1/deliveries",
 			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleCreateInternalDelivery)))
 		mux.Method(http.MethodGet, "/internal/v1/deliveries/{id}",
+			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleGetInternalDelivery)))
+		mux.Method(http.MethodPost, "/api/v1/velox/deliveries",
+			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleCreateInternalDelivery)))
+		mux.Method(http.MethodGet, "/api/v1/velox/deliveries/{id}",
 			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleGetInternalDelivery)))
 	}
 	// Thumbnail-session auto-provisioner. Called by Velox after
@@ -99,6 +116,8 @@ func (m *VeloxModule) Register(mux chi.Router) {
 		// authenticated caller receives an explicit 503 misconfiguration
 		// response instead of an indistinguishable 404.
 		mux.Method(http.MethodPost, "/internal/v1/thumbnail-sessions",
+			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleCreateThumbnailSession)))
+		mux.Method(http.MethodPost, "/api/v1/velox/thumbnail-sessions",
 			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleCreateThumbnailSession)))
 	}
 }
