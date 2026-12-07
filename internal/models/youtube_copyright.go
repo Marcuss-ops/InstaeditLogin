@@ -11,6 +11,7 @@ const (
 	YouTubeCopyrightClaim      YouTubeCopyrightStatus = "claim"
 	YouTubeCopyrightBlocked    YouTubeCopyrightStatus = "blocked"
 	YouTubeCopyrightError      YouTubeCopyrightStatus = "error"
+	YouTubeCopyrightUnknown    YouTubeCopyrightStatus = "unknown"
 )
 
 type YouTubeCopyrightCandidate struct {

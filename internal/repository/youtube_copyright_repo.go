@@ -26,7 +26,7 @@ func (r *YouTubeTargetPublicationRepository) ListPendingCopyrightChecks(ctx cont
 		FROM youtube_target_publications
 		WHERE youtube_video_id IS NOT NULL
 		  AND (copyright_checked_at IS NULL OR copyright_checked_at < $1)
-		  AND copyright_status IN ('pending', 'processing', 'error')
+		  AND copyright_status IN ('pending', 'processing', 'error', 'unknown')
 		ORDER BY copyright_checked_at NULLS FIRST, id ASC
 		LIMIT $2`, before, limit)
 	if err != nil {

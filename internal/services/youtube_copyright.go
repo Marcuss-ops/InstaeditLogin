@@ -32,8 +32,8 @@ func (s *YouTubeOAuthService) CheckCopyright(ctx context.Context, accessToken, v
 	}
 
 	check := &YouTubeCopyrightCheck{
-		Status:          "clear",
-		Message:         "Nessun problema copyright rilevato dai controlli YouTube.",
+		Status:          "unknown",
+		Message:         "Evidenza YouTube insufficiente per confermare lo stato copyright.",
 		RejectionReason: video.Status.RejectionReason,
 		FailureReason:   video.Status.FailureReason,
 		LicensedContent: video.ContentDetails.LicensedContent,
@@ -55,12 +55,15 @@ func (s *YouTubeOAuthService) CheckCopyright(ctx context.Context, accessToken, v
 	} else if check.LicensedContent {
 		check.Status = "claim"
 		check.Message = "YouTube segnala contenuto concesso o rivendicato da un partner."
-	} else if check.ProcessingStatus != "" && check.ProcessingStatus != "succeeded" {
-		check.Status = "processing"
-		check.Message = "YouTube sta ancora elaborando il video."
 	} else if check.FailureReason != "" {
 		check.Status = "error"
 		check.Message = "YouTube ha segnalato un errore durante l'elaborazione del video."
+	} else if check.ProcessingStatus != "" && check.ProcessingStatus != "succeeded" {
+		check.Status = "processing"
+		check.Message = "YouTube sta ancora elaborando il video."
+	} else if check.ProcessingStatus == "succeeded" {
+		check.Status = "clear"
+		check.Message = "Nessun problema copyright rilevato dai controlli YouTube al momento della verifica."
 	}
 	return check, nil
 }
