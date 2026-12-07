@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/credentials"
@@ -203,6 +204,15 @@ func (w *PublishWorker) publishDriveExport(ctx context.Context, target *models.P
 		}
 		return w.markFailed(target, reason)
 	}
+	if strings.TrimSpace(res.RemoteID) == "" {
+		return w.markFailed(target, "Drive delivery completed without a remote file ID")
+	}
+	if post.UploadJobID != nil && w.externalDeliveryFinalizer != nil {
+		if err := w.externalDeliveryFinalizer.MarkPublishedExportByUploadJobID(ctx, *post.UploadJobID, post.ID, res.RemoteID, res.RemoteURL); err != nil {
+			return fmt.Errorf("persist Drive delivery result: %w", err)
+		}
+	}
+	target.PlatformPostID = res.RemoteID
 	target.Status = models.PostStatusPublished
 	now := time.Now()
 	target.PublishedAt = &now

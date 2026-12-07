@@ -331,3 +331,32 @@ func TestExternalDeliveryMarkPublishedByUploadJobIDRejectsConflictingMediaID(t *
 		t.Fatal(err)
 	}
 }
+
+func TestExternalDeliveryMarkPublishedExportByUploadJobID(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := NewExternalDeliveryRepository(db)
+
+	update := regexp.QuoteMeta(`UPDATE external_deliveries
+		 SET status = 'published',
+		     post_id = $2,
+		     platform_media_id = COALESCE(platform_media_id, $3),
+		     platform_url = COALESCE(NULLIF(platform_url, ''), NULLIF($4, '')),
+		     last_error_code = NULL,
+		     last_error_message = NULL,
+		     completed_at = COALESCE(completed_at, NOW()),
+		     updated_at = NOW()
+		 WHERE upload_job_id = $1
+		   AND (platform_media_id IS NULL OR platform_media_id = $3)
+		   AND status <> 'published'`)
+	mock.ExpectExec(update).WithArgs(int64(91), int64(191), "drive-file-91", "https://drive.google.com/file/d/drive-file-91/view").WillReturnResult(sqlmock.NewResult(0, 1))
+	if err := repo.MarkPublishedExportByUploadJobID(context.Background(), 91, 191, "drive-file-91", "https://drive.google.com/file/d/drive-file-91/view"); err != nil {
+		t.Fatalf("MarkPublishedExportByUploadJobID: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

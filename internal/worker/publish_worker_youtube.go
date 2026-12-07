@@ -507,6 +507,7 @@ type YouTubeTargetPublicationLookup interface {
 // after the publish worker verifies the platform's effective privacy.
 type ExternalDeliveryPublicationFinalizer interface {
 	MarkPublishedByUploadJobID(ctx context.Context, uploadJobID, postID int64, mediaID, mediaURL, effectivePrivacy string) error
+	MarkPublishedExportByUploadJobID(ctx context.Context, uploadJobID, postID int64, mediaID, mediaURL string) error
 	MarkPublishingByUploadJobID(ctx context.Context, uploadJobID int64, mediaID, mediaURL string) error
 	MarkRetryWaitByUploadJobID(ctx context.Context, uploadJobID int64, code, message string) error
 	MarkDeadLetterByUploadJobID(ctx context.Context, uploadJobID int64, code, message string) error

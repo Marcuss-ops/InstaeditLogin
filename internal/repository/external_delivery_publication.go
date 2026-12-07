@@ -374,3 +374,51 @@ func (r *ExternalDeliveryRepository) MarkPublishedByUploadJobID(ctx context.Cont
 	}
 	return fmt.Errorf("external delivery MarkPublished: status %q cannot be reconciled to published for upload_job_id=%d", delivery.Status, uploadJobID)
 }
+
+// MarkPublishedExportByUploadJobID settles a non-YouTube export delivery
+// (currently Google Drive) after its provider has returned the durable
+// remote file ID. It deliberately does not write YouTube privacy evidence.
+func (r *ExternalDeliveryRepository) MarkPublishedExportByUploadJobID(ctx context.Context, uploadJobID, postID int64, mediaID, mediaURL string) error {
+	if uploadJobID <= 0 || postID <= 0 || strings.TrimSpace(mediaID) == "" {
+		return errors.New("external delivery MarkPublishedExport: uploadJobID, postID and mediaID are required")
+	}
+	mediaID = strings.TrimSpace(mediaID)
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE external_deliveries
+		 SET status = 'published',
+		     post_id = $2,
+		     platform_media_id = COALESCE(platform_media_id, $3),
+		     platform_url = COALESCE(NULLIF(platform_url, ''), NULLIF($4, '')),
+		     last_error_code = NULL,
+		     last_error_message = NULL,
+		     completed_at = COALESCE(completed_at, NOW()),
+		     updated_at = NOW()
+		 WHERE upload_job_id = $1
+		   AND (platform_media_id IS NULL OR platform_media_id = $3)
+		   AND status <> 'published'`,
+		uploadJobID, postID, mediaID, strings.TrimSpace(mediaURL))
+	if err != nil {
+		return fmt.Errorf("external delivery MarkPublishedExport: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("external delivery MarkPublishedExport rows affected: %w", err)
+	}
+	if n == 1 {
+		return nil
+	}
+	delivery, lookupErr := r.GetByUploadJobID(ctx, uploadJobID)
+	if lookupErr != nil {
+		return lookupErr
+	}
+	if delivery == nil {
+		return nil // non-Velox upload job; no upstream delivery journal to settle
+	}
+	if delivery.PlatformMediaID != nil && *delivery.PlatformMediaID != mediaID {
+		return fmt.Errorf("%w: upload_job_id=%d existing=%q received=%q", ErrExternalDeliveryMediaConflict, uploadJobID, *delivery.PlatformMediaID, mediaID)
+	}
+	if delivery.Status == models.ExternalDeliveryStatusPublished {
+		return nil
+	}
+	return fmt.Errorf("external delivery MarkPublishedExport: status %q cannot be reconciled to published for upload_job_id=%d", delivery.Status, uploadJobID)
+}

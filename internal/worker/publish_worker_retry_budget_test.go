@@ -22,6 +22,9 @@ type retryBudgetDeliveryFinalizer struct{ deadLetterCalls int }
 func (*retryBudgetDeliveryFinalizer) MarkPublishedByUploadJobID(context.Context, int64, int64, string, string, string) error {
 	return nil
 }
+func (*retryBudgetDeliveryFinalizer) MarkPublishedExportByUploadJobID(context.Context, int64, int64, string, string) error {
+	return nil
+}
 func (*retryBudgetDeliveryFinalizer) MarkPublishingByUploadJobID(context.Context, int64, string, string) error {
 	return nil
 }
