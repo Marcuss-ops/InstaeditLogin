@@ -63,6 +63,16 @@ func (f *fakeDeliveryEnv) Insert(_ context.Context, e *models.ExternalDelivery, 
 	return e, nil
 }
 
+func (f *fakeDeliveryEnv) RetryForPublish(_ context.Context, id string) (string, error) {
+	if f.lookupErr != nil {
+		return "", f.lookupErr
+	}
+	if _, ok := f.rows[id]; !ok {
+		return "", repository.ErrExternalDeliveryNotFound
+	}
+	return "processing", nil
+}
+
 // compile-time assertion the fake satisfies the production
 // interface. If a future interface widening adds new methods,
 // this line fails pre-test.

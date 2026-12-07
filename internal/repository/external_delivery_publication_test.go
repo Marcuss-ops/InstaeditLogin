@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"regexp"
 	"testing"
@@ -9,6 +10,26 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
+
+func TestExternalDeliveryRetryRequiresSavedPlatformMedia(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := NewExternalDeliveryRepository(db)
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT post_id, platform_media_id, status FROM external_deliveries WHERE id=$1 FOR UPDATE`)).
+		WithArgs("delivery-no-media").
+		WillReturnRows(sqlmock.NewRows([]string{"post_id", "platform_media_id", "status"}).AddRow(sql.NullInt64{}, sql.NullString{}, "retry_wait"))
+	mock.ExpectRollback()
+	if _, err := repo.RetryForPublish(context.Background(), "delivery-no-media"); !errors.Is(err, ErrExternalDeliveryRetryUnavailable) {
+		t.Fatalf("RetryForPublish error = %v; want safe-retry refusal", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestExternalDeliveryStampPlatformMediaByUploadJobID(t *testing.T) {
 	db, mock, err := sqlmock.New()

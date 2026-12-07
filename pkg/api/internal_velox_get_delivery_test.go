@@ -57,6 +57,23 @@ func TestHandleGetInternalDelivery_Happy_Accepted(t *testing.T) {
 	}
 }
 
+func TestHandleRetryInternalDeliveryRequiresServiceAuthAndSchedules(t *testing.T) {
+	store := newFakeDeliveryStorage()
+	store.seedRow("sdel_retry", models.ExternalDeliveryStatusRetryWait, "translate_failed", "retry safely", "video-1", "https://youtube.test/video-1", nil)
+	r := newVeloxTestRouter(t, store, "secret-token")
+	w := testSendRequest(t, r, http.MethodPost, "/api/v1/velox/deliveries/sdel_retry/retry", "Bearer secret-token")
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s; want 202", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"publish_status":"processing"`) {
+		t.Fatalf("retry response = %s", w.Body.String())
+	}
+	unauthorized := testSendRequest(t, r, http.MethodPost, "/api/v1/velox/deliveries/sdel_retry/retry", "")
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated retry status=%d; want 401", unauthorized.Code)
+	}
+}
+
 // TestHandleGetInternalDelivery_Happy_RetryWait — populated row
 // in retry_wait state; only canonical publish/thumbnail status fields
 // and error diagnostics are exposed.

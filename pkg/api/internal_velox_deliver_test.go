@@ -123,6 +123,10 @@ func (m *mockExternalDeliveries) GetByID(_ context.Context, _ string) (*models.E
 	return nil, nil
 }
 
+func (m *mockExternalDeliveries) RetryForPublish(_ context.Context, _ string) (string, error) {
+	return "processing", nil
+}
+
 // deliveriesAdapter: embed ExternalDeliveryStore once + carry
 // the mock. Depth-0 override shadows the promoted Insert.
 type deliveriesAdapter struct {
@@ -143,6 +147,13 @@ func (a *deliveriesAdapter) GetByID(ctx context.Context, id string) (*models.Ext
 		return a.m.GetByID(ctx, id)
 	}
 	return nil, nil
+}
+
+func (a *deliveriesAdapter) RetryForPublish(ctx context.Context, id string) (string, error) {
+	if a.m != nil {
+		return a.m.RetryForPublish(ctx, id)
+	}
+	return "", nil
 }
 func wrapDeliveries(m *mockExternalDeliveries) ExternalDeliveryStore {
 	return &deliveriesAdapter{m: m}

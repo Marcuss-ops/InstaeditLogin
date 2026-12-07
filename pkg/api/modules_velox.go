@@ -108,6 +108,8 @@ func (m *VeloxModule) Register(mux chi.Router) {
 			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleCreateInternalDeliveryBatch)))
 		mux.Method(http.MethodGet, "/api/v1/velox/deliveries/{id}",
 			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleGetInternalDelivery)))
+		mux.Method(http.MethodPost, "/api/v1/velox/deliveries/{id}/retry",
+			internalVeloxAuthMiddleware(m.deps.VeloxAPIToken, http.HandlerFunc(m.handleRetryInternalDelivery)))
 	}
 	// Thumbnail-session auto-provisioner. Called by Velox after
 	// PRIVATE_UPLOADED (state machine §10 in

@@ -11,6 +11,77 @@ import (
 )
 
 var ErrExternalDeliveryMediaConflict = errors.New("external delivery platform media id conflict")
+var ErrExternalDeliveryRetryUnavailable = errors.New("external delivery is not safely retryable")
+
+// RetryForPublish queues only the post target linked to this external delivery.
+// It requires the already-uploaded platform media checkpoint, so retrying a
+// translation/privacy failure cannot restart videos.insert or create a second
+// YouTube video.
+func (r *ExternalDeliveryRepository) RetryForPublish(ctx context.Context, id string) (string, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("external delivery retry begin: %w", err)
+	}
+	defer tx.Rollback()
+	var postID sql.NullInt64
+	var mediaID sql.NullString
+	var deliveryStatus string
+	if err := tx.QueryRowContext(ctx, `SELECT post_id, platform_media_id, status FROM external_deliveries WHERE id=$1 FOR UPDATE`, strings.TrimSpace(id)).Scan(&postID, &mediaID, &deliveryStatus); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("%w: id=%s", ErrExternalDeliveryNotFound, id)
+		}
+		return "", fmt.Errorf("external delivery retry lookup: %w", err)
+	}
+	if deliveryStatus == string(models.ExternalDeliveryStatusPublished) {
+		return string(models.ExternalDeliveryStatusPublished), nil
+	}
+	if deliveryStatus != string(models.ExternalDeliveryStatusRetryWait) && deliveryStatus != string(models.ExternalDeliveryStatusFailed) {
+		return "", fmt.Errorf("%w: delivery status=%s", ErrExternalDeliveryRetryUnavailable, deliveryStatus)
+	}
+	if !postID.Valid || !mediaID.Valid || strings.TrimSpace(mediaID.String) == "" {
+		return "", fmt.Errorf("%w: delivery has no saved platform media id", ErrExternalDeliveryRetryUnavailable)
+	}
+	var targetID int64
+	var targetStatus string
+	err = tx.QueryRowContext(ctx, `SELECT id, status FROM post_targets WHERE post_id=$1 ORDER BY id LIMIT 1 FOR UPDATE`, postID.Int64).Scan(&targetID, &targetStatus)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("%w: linked post has no target", ErrExternalDeliveryRetryUnavailable)
+	}
+	if err != nil {
+		return "", fmt.Errorf("external delivery retry target lookup: %w", err)
+	}
+	switch targetStatus {
+	case string(models.PostStatusPublished):
+		return string(models.ExternalDeliveryStatusPublished), nil
+	case string(models.PostStatusQueued), string(models.PostStatusWaitingProvider), string(models.PostStatusPublishing):
+		// Already queued or owned by a worker. The request is idempotent.
+		return "processing", nil
+	case string(models.PostStatusFailed), string(models.PostStatusRetrying):
+	default:
+		return "", fmt.Errorf("%w: target status=%s", ErrExternalDeliveryRetryUnavailable, targetStatus)
+	}
+	if err := lockTargetTx(tx, targetID); err != nil {
+		return "", fmt.Errorf("external delivery retry lock target: %w", err)
+	}
+	if err := lockPostTx(tx, postID.Int64); err != nil {
+		return "", fmt.Errorf("external delivery retry lock post: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE post_targets SET status='queued', next_attempt_at=NOW(), next_retry_at=NOW(),
+		error_message='', last_error_code=NULL, completed_at=NULL, lease_owner_id=NULL, leased_until=NULL, heartbeat_at=NULL
+		WHERE id=$1 AND status IN ('failed','retrying')`, targetID); err != nil {
+		return "", fmt.Errorf("external delivery retry enqueue target: %w", err)
+	}
+	if err := persistAggregatePostStatusLockedTx(tx, postID.Int64); err != nil {
+		return "", fmt.Errorf("external delivery retry aggregate: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE external_deliveries SET status='retry_wait', next_attempt_at=NOW(), updated_at=NOW(), completed_at=NULL WHERE id=$1`, strings.TrimSpace(id)); err != nil {
+		return "", fmt.Errorf("external delivery retry journal: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("external delivery retry commit: %w", err)
+	}
+	return "processing", nil
+}
 
 // GetByUploadJobID returns the social delivery linked to an upload job.
 // The unique partial index on external_deliveries.upload_job_id guarantees

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
+	"github.com/Marcuss-ops/InstaeditLogin/internal/repository"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -41,6 +42,16 @@ func (f *fakeDeliveryStorage) Insert(_ context.Context, e *models.ExternalDelive
 	}
 	f.rows[e.ID] = e
 	return e, nil
+}
+
+func (f *fakeDeliveryStorage) RetryForPublish(_ context.Context, id string) (string, error) {
+	if f.lookupErr != nil {
+		return "", f.lookupErr
+	}
+	if _, ok := f.rows[id]; !ok {
+		return "", repository.ErrExternalDeliveryNotFound
+	}
+	return "processing", nil
 }
 
 // fakeDestinationStorage is the stub used by newVeloxTestRouter

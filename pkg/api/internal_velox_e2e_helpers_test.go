@@ -535,6 +535,13 @@ func (f *fakeE2EDeliveries) Insert(_ context.Context, e *models.ExternalDelivery
 	return e, nil
 }
 
+func (f *fakeE2EDeliveries) RetryForPublish(_ context.Context, id string) (string, error) {
+	if _, ok := f.rows[id]; !ok {
+		return "", repository.ErrExternalDeliveryNotFound
+	}
+	return "processing", nil
+}
+
 // UpdateStatus is the worker-side write used by worker.IngestFSM.
 // Sets status + the relevant COALESCE-style nullable fields and
 // bumps UpdatedAt.

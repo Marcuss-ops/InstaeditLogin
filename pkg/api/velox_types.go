@@ -74,6 +74,7 @@ type ExternalDestinationStore interface {
 type ExternalDeliveryStore interface {
 	Insert(ctx context.Context, e *models.ExternalDelivery, rawBody []byte) (*models.ExternalDelivery, error)
 	GetByID(ctx context.Context, id string) (*models.ExternalDelivery, error)
+	RetryForPublish(ctx context.Context, id string) (string, error)
 }
 
 // Compile-time assertions the production repository satisfies
