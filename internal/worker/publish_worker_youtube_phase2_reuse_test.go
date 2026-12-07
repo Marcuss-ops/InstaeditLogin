@@ -2,12 +2,108 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/credentials"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
 )
+
+type phase2RetryDeliveryFinalizer struct {
+	retryBudgetDeliveryFinalizer
+	markPublishingCalls int
+	retryCalls          int
+	mediaID             string
+	retryCode           string
+	retryMessage        string
+}
+
+func (f *phase2RetryDeliveryFinalizer) MarkPublishingByUploadJobID(_ context.Context, uploadJobID int64, mediaID, _ string) error {
+	if uploadJobID != 55 {
+		return errors.New("unexpected upload job id")
+	}
+	f.markPublishingCalls++
+	f.mediaID = mediaID
+	return nil
+}
+
+func (f *phase2RetryDeliveryFinalizer) MarkRetryWaitByUploadJobID(_ context.Context, uploadJobID int64, code, message string) error {
+	if uploadJobID != 55 {
+		return errors.New("unexpected upload job id")
+	}
+	f.retryCalls++
+	f.retryCode = code
+	f.retryMessage = message
+	return nil
+}
+
+// TestPublishTarget_YouTubePrivacyUpdateFailureResumesSavedVideo pins the
+// post-upload failure boundary: a failed Phase-2 videos.update requeues the
+// existing YouTube video and never calls videos.insert again.
+func TestPublishTarget_YouTubePrivacyUpdateFailureResumesSavedVideo(t *testing.T) {
+	const videoID = "PHASE1_PRIVATE_VIDEO"
+	jobID := int64(55)
+	post := &models.Post{
+		ID: 100, UploadJobID: &jobID, Title: "title", Caption: "description",
+		MediaURL: "https://cdn.example.com/video.mp4", PrivacyLevel: "public",
+		Status: models.PostStatusScheduled,
+	}
+	store := &retryBudgetPostStore{mockPostStore: &mockPostStore{
+		claimFn:    func(int64) (bool, error) { return true, nil },
+		findByIDFn: func(int64) (*models.Post, error) { return post, nil },
+	}}
+	users := &mockUserStore{findPlatformAccountFn: func(int64) (*models.PlatformAccount, error) {
+		return &models.PlatformAccount{ID: 10, Platform: models.PlatformYouTube, PlatformUserID: "UCexpectedYtChan"}, nil
+	}}
+	provider := &mockProvider{
+		baseMockProvider: baseMockProvider{platform: models.PlatformYouTube},
+		publishFn: func(context.Context, string, string, models.PublishPayload) (*models.PublishResult, error) {
+			t.Fatal("Phase-2 retry must reuse the saved video, not call videos.insert")
+			return nil, nil
+		},
+		validateChannelBindingFn: func(context.Context, string, string) error { return nil },
+		getYouTubeVideoFn: func(context.Context, string, string) (*models.YouTubeVideoDetails, error) {
+			return &models.YouTubeVideoDetails{ID: videoID, Privacy: "private", Title: "old title", Description: "old description"}, nil
+		},
+		updateVideoPrivacyFn: func(context.Context, string, string, string, *time.Time, string, string) error {
+			return errors.New("HTTP 400 invalidValue")
+		},
+	}
+	vault := &mockCredentialVault{renewFn: func(context.Context, int64, string, credentials.TokenRefresher) (*models.OAuthToken, error) {
+		return &models.OAuthToken{AccessToken: "fresh-bearer"}, nil
+	}}
+	lookup := &mockYouTubeTargetPublicationLookup{findByPostTargetIDFn: func(context.Context, int64) (*models.YouTubeTargetPublication, error) {
+		savedID := videoID
+		return &models.YouTubeTargetPublication{ID: 700, PostTargetID: 200, YouTubeUploadStatus: "youtube_uploaded", YouTubeVideoID: &savedID}, nil
+	}}
+	finalizer := &phase2RetryDeliveryFinalizer{}
+	worker := newTestWorker(store, users, models.PlatformYouTube, provider, vault)
+	worker.SetYouTubeTargetPublicationStore(lookup)
+	worker.SetExternalDeliveryPublicationFinalizer(finalizer)
+
+	target := scheduledTarget()
+	if err := worker.publishTarget(context.Background(), target); err == nil {
+		t.Fatal("publishTarget: want videos.update failure")
+	} else {
+		t.Logf("publishTarget returned expected retryable error: %v", err)
+	}
+	if provider.publishCalls != 0 || provider.updateVideoPrivacyCalls != 1 {
+		t.Fatalf("provider calls: videos.insert=%d videos.update=%d, want 0/1", provider.publishCalls, provider.updateVideoPrivacyCalls)
+	}
+	if target.Status != models.PostStatusRetrying || target.AttemptCount != 1 {
+		t.Fatalf("target status/count=%q/%d, want retrying/1", target.Status, target.AttemptCount)
+	}
+	if finalizer.markPublishingCalls != 1 || finalizer.mediaID != videoID {
+		t.Fatalf("saved checkpoint calls=%d mediaID=%q, want 1/%q", finalizer.markPublishingCalls, finalizer.mediaID, videoID)
+	}
+	if finalizer.retryCalls != 1 || finalizer.retryCode != "YOUTUBE_PRIVACY_UPDATE_FAILED" || finalizer.retryMessage == "" {
+		t.Fatalf("retry journal calls=%d code=%q message=%q", finalizer.retryCalls, finalizer.retryCode, finalizer.retryMessage)
+	}
+	if lookup.markPublishedCalls != 0 {
+		t.Fatalf("MarkPublished calls=%d, want 0 after failed privacy update", lookup.markPublishedCalls)
+	}
+}
 
 func TestYouTubeVideoAlreadyMatchesSkipsOnlyRedundantUpdates(t *testing.T) {
 	scheduledAt := time.Now().Add(time.Hour)
