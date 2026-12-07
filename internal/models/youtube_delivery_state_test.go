@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// allYouTubeDeliveryStates is the closed 17-value set. Every exhaustive
+// allYouTubeDeliveryStates is the closed 18-value set. Every exhaustive
 // test below iterates it so a newly-added const that is not wired into a
 // table/switch fails loudly.
 var allYouTubeDeliveryStates = []YouTubeDeliveryState{
@@ -27,15 +27,17 @@ var allYouTubeDeliveryStates = []YouTubeDeliveryState{
 	YouTubeDeliveryProcessingStuck,
 	YouTubeDeliveryFailed,
 	YouTubeDeliveryDeadLetter,
+	YouTubeDeliveryUploadResultUnknown,
 }
 
-// TestYouTubeDeliveryState_IsTerminal pins the terminal partition:
-// verified (success), failed (permanent), dead_letter (retry exhausted).
+// TestYouTubeDeliveryState_IsTerminal pins terminal success/failure and
+// the non-claimable ambiguous-upload quarantine.
 func TestYouTubeDeliveryState_IsTerminal(t *testing.T) {
 	terminal := map[YouTubeDeliveryState]bool{
-		YouTubeDeliveryVerified:   true,
-		YouTubeDeliveryFailed:     true,
-		YouTubeDeliveryDeadLetter: true,
+		YouTubeDeliveryVerified:            true,
+		YouTubeDeliveryFailed:              true,
+		YouTubeDeliveryDeadLetter:          true,
+		YouTubeDeliveryUploadResultUnknown: true,
 	}
 	for _, s := range allYouTubeDeliveryStates {
 		if got := s.IsTerminal(); got != terminal[s] {
@@ -86,6 +88,7 @@ func TestYouTubeDeliveryState_CanTransitionTo(t *testing.T) {
 		{YouTubeDeliveryReadyToUpload, YouTubeDeliveryQuotaWait, true},
 		{YouTubeDeliveryUploading, YouTubeDeliveryRetryWait, true},
 		{YouTubeDeliveryUploading, YouTubeDeliveryDeadLetter, true},
+		{YouTubeDeliveryUploading, YouTubeDeliveryUploadResultUnknown, true},
 		{YouTubeDeliveryUploaded, YouTubeDeliveryCopyrightReview, true},
 		{YouTubeDeliveryProcessing, YouTubeDeliveryProcessingStuck, true},
 		{YouTubeDeliveryProcessing, YouTubeDeliveryCopyrightReview, true},
@@ -161,6 +164,7 @@ func TestYouTubeDeliveryState_LegalTransitions(t *testing.T) {
 			YouTubeDeliveryRetryWait,
 			YouTubeDeliveryBlockedAuth,
 			YouTubeDeliveryDeadLetter,
+			YouTubeDeliveryUploadResultUnknown,
 		},
 		YouTubeDeliveryUploaded: {
 			YouTubeDeliveryProcessing,
@@ -219,6 +223,7 @@ func TestYouTubeDeliveryState_LegalTransitions(t *testing.T) {
 		YouTubeDeliveryVerified,
 		YouTubeDeliveryFailed,
 		YouTubeDeliveryDeadLetter,
+		YouTubeDeliveryUploadResultUnknown,
 	}
 
 	for from, want := range expected {
@@ -254,6 +259,7 @@ func TestYouTubeDeliveryState_TerminalStatesHaveNoNormalExits(t *testing.T) {
 		YouTubeDeliveryVerified,
 		YouTubeDeliveryFailed,
 		YouTubeDeliveryDeadLetter,
+		YouTubeDeliveryUploadResultUnknown,
 	} {
 		if len(youtubeDeliveryTransitionMap[s]) != 0 {
 			t.Errorf("terminal state %s must have no worker exits, got %v", s, youtubeDeliveryTransitionMap[s])

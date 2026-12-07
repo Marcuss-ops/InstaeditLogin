@@ -145,9 +145,8 @@ func (w *UploadWorker) Run(ctx context.Context) error {
 		w.runYouTubeDeliveryPool(ctx)
 	}()
 
-	// (7) Delivery-lease reclaimer — recovers delivery rows stuck in
-	// 'uploading' with an expired lease (worker crash / network
-	// partition without a heartbeat) back to 'ready_to_upload'.
+	// (7) Delivery-lease reclaimer — parks rows whose upload result became
+	// ambiguous after a worker crash or network partition.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -591,7 +590,8 @@ func (w *UploadWorker) runDeliveryReclaimerLoop(ctx context.Context) {
 				continue
 			}
 			if n > 0 {
-				w.logger.Info("upload worker: delivery reclaimer recovered rows", "count", n)
+				w.logger.Warn("upload worker: delivery rows parked for upload reconciliation", "count", n,
+					"error_code", "UPLOAD_RESULT_UNKNOWN")
 			}
 		}
 	}

@@ -43,6 +43,7 @@ type contentPipelineTargetBlock struct {
 	PlatformAccountID       int64      `json:"platform_account_id"`
 	ChannelName             string     `json:"channel_name"`
 	PostStatus              string     `json:"post_status,omitempty"`
+	DeliveryState           string     `json:"delivery_state,omitempty"`
 	YouTubeVideoID          string     `json:"youtube_video_id,omitempty"`
 	YouTubeUploadStatus     string     `json:"youtube_upload_status,omitempty"`
 	YouTubeProcessingStatus string     `json:"youtube_processing_status,omitempty"`
@@ -54,6 +55,7 @@ type contentPipelineTargetBlock struct {
 	PublishAt               *time.Time `json:"publish_at,omitempty"`
 	PublishedAt             *time.Time `json:"published_at,omitempty"`
 	LastError               string     `json:"last_error,omitempty"`
+	LastErrorCode           string     `json:"last_error_code,omitempty"`
 	AttemptCount            int        `json:"attempt_count"`
 }
 
@@ -257,6 +259,10 @@ func buildContentPipelineResponse(entry *repository.ContentPipelineEntry, editor
 		// keyed by post_target_id; non-YouTube targets will simply
 		// not have a map entry and the field remains empty.
 		if pub, ok := entry.YouTubePubs[t.ID]; ok && pub != nil {
+			block.DeliveryState = pub.State
+			if pub.LastErrorCode != nil {
+				block.LastErrorCode = *pub.LastErrorCode
+			}
 			if pub.YouTubeVideoID != nil {
 				block.YouTubeVideoID = *pub.YouTubeVideoID
 			}

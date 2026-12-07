@@ -424,7 +424,6 @@ func (w *UploadWorker) YouTubeTargetPublishStore() UploadYouTubeTargetPubStore {
 //
 // Runs inside runDeliveryWithHeartbeat's lease heartbeat so a worker
 // crash mid-upload leaves the row in state='uploading' with an expired
-// lease; the delivery reclaimer (ReclaimExpiredDeliveryLeases) returns
-// it to 'ready_to_upload' and the next claim re-runs the helper
-// idempotently (UNIQUE(post_target_id) + the youtube_uploaded
-// short-circuit mean re-runs never double-upload a channel).
+// lease; the delivery reclaimer parks it as upload_result_unknown. Since
+// YouTube may have accepted the video before the ID was saved, automatic
+// retry is unsafe until the remote outcome is reconciled.

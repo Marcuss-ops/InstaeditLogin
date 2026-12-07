@@ -286,13 +286,12 @@ func (r *YouTubeTargetPublicationRepository) MarkDeliveryQuotaWait(
 	return r.checkRowsAffected(res, id)
 }
 
-// ReclaimExpiredDeliveryLeases recovers rows stuck in 'uploading' whose
+// ReclaimExpiredDeliveryLeases parks rows stuck in 'uploading' whose
 // lease expired (worker crash / network partition without a heartbeat).
-// It returns them to 'ready_to_upload' so the next claim re-runs the
-// upload idempotently (FindByPostTargetID short-circuits already-
-// uploaded rows; the resumable-session columns on the parent
-// upload_job survive, so YouTube-side work is not restarted from zero
-// when the session is still valid).
+// YouTube may have accepted videos.insert before the worker persisted the
+// returned video ID, so automatically returning these rows to the claim
+// queue could create duplicate videos. An operator/reconciler must identify
+// the remote result before any retry.
 func (r *YouTubeTargetPublicationRepository) ReclaimExpiredDeliveryLeases(
 	ctx context.Context,
 	maxRows int,
@@ -311,7 +310,10 @@ func (r *YouTubeTargetPublicationRepository) ReclaimExpiredDeliveryLeases(
 		     FOR UPDATE SKIP LOCKED
 		 )
 		 UPDATE youtube_target_publications yt
-		 SET state = 'ready_to_upload',
+		 SET state = 'upload_result_unknown',
+		     last_error = 'Upload lease expired before the YouTube video ID was persisted; reconcile the remote upload before retrying.',
+		     last_error_code = 'UPLOAD_RESULT_UNKNOWN',
+		     next_attempt_at = NULL,
 		     lease_owner = NULL,
 		     lease_expires_at = NULL,
 		     heartbeat_at = NULL,

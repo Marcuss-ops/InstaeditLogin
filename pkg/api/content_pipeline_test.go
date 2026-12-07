@@ -140,6 +140,8 @@ func TestHandleGetContentPipeline_HappyPath(t *testing.T) {
 						PlatformAccountID:       42,
 						YouTubeVideoID:          &ytVideoID,
 						YouTubeUploadStatus:     "youtube_uploaded",
+						State:                   "published",
+						LastErrorCode:           ptrStringPipeline("UPLOAD_RESULT_UNKNOWN"),
 						YouTubeProcessingStatus: ptrStringPipeline("processed"),
 						EditorSessionID:         &editorSessionID,
 						VeloxProjectID:          &veloxProjectID,
@@ -211,6 +213,12 @@ func TestHandleGetContentPipeline_HappyPath(t *testing.T) {
 	}
 	if t0.YouTubeVideoID != "yt-published" {
 		t.Errorf("target[0].youtube_video_id: want yt-published, got %q", t0.YouTubeVideoID)
+	}
+	if t0.DeliveryState != "published" {
+		t.Errorf("target[0].delivery_state: want published, got %q", t0.DeliveryState)
+	}
+	if t0.LastErrorCode != "UPLOAD_RESULT_UNKNOWN" {
+		t.Errorf("target[0].last_error_code: want UPLOAD_RESULT_UNKNOWN, got %q", t0.LastErrorCode)
 	}
 	if t0.ThumbnailStatus != "thumbnail_ready" {
 		t.Errorf("target[0].thumbnail_status: want thumbnail_ready, got %q", t0.ThumbnailStatus)

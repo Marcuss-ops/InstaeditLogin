@@ -391,10 +391,10 @@ func TestMarkDeliveryQuotaWait_ParksUntilReset(t *testing.T) {
 	}
 }
 
-// TestReclaimExpiredDeliveryLeases_ReturnsStuckRows verifies the crash
-// recovery path: a delivery stuck in 'uploading' with an expired lease
-// is returned to 'ready_to_upload' so a peer worker re-claims it.
-func TestReclaimExpiredDeliveryLeases_ReturnsStuckRows(t *testing.T) {
+// TestReclaimExpiredDeliveryLeases_ParksAmbiguousUploads verifies that an
+// expired upload lease is not automatically re-queued: YouTube may have
+// accepted the video before the worker persisted its ID.
+func TestReclaimExpiredDeliveryLeases_ParksAmbiguousUploads(t *testing.T) {
 	db, cleanup := postgres.StartTestPostgres(t, postgres.WithDatabase("instaedit_delivery_queue_reclaim"))
 	defer cleanup()
 	if err := database.RunMigrations(db); err != nil {
@@ -420,14 +420,17 @@ func TestReclaimExpiredDeliveryLeases_ReturnsStuckRows(t *testing.T) {
 	if reclaimed != 4 {
 		t.Fatalf("reclaimed %d rows, want 4", reclaimed)
 	}
-	// The rows are claimable again by a fresh worker.
-	again, err := repo.ClaimReadyDeliveries(ctx, "fresh-worker", 4, time.Minute)
-	if err != nil || len(again) != 4 {
-		t.Fatalf("re-claim after reclaim: rows=%d err=%v", len(again), err)
+	// An unknown upload result is explicitly parked and carries an operator
+	// diagnostic; a fresh worker must not be able to claim it.
+	var state, code string
+	if err := db.QueryRow(`SELECT state, last_error_code FROM youtube_target_publications ORDER BY id LIMIT 1`).Scan(&state, &code); err != nil {
+		t.Fatalf("read parked row: %v", err)
 	}
-	for _, row := range again {
-		if row.LeaseOwner == nil || *row.LeaseOwner != "fresh-worker" {
-			t.Fatalf("re-claimed row %d not leased to fresh-worker (owner=%v)", row.ID, row.LeaseOwner)
-		}
+	if state != "upload_result_unknown" || code != "UPLOAD_RESULT_UNKNOWN" {
+		t.Fatalf("parked state/code = %q/%q, want upload_result_unknown/UPLOAD_RESULT_UNKNOWN", state, code)
+	}
+	again, err := repo.ClaimReadyDeliveries(ctx, "fresh-worker", 4, time.Minute)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("claim after ambiguous upload: rows=%d err=%v, want 0 rows", len(again), err)
 	}
 }

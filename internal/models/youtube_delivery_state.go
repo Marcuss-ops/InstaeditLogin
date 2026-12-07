@@ -91,6 +91,10 @@ const (
 	// (dead_letter → retry_wait) is the only exit and lives in the
 	// operator-transition map, not the worker map.
 	YouTubeDeliveryDeadLetter YouTubeDeliveryState = "dead_letter"
+	// YouTubeDeliveryUploadResultUnknown means an upload lease expired
+	// during videos.insert, so YouTube may have accepted the video without
+	// its ID reaching PostgreSQL. It is non-claimable until reconciliation.
+	YouTubeDeliveryUploadResultUnknown YouTubeDeliveryState = "upload_result_unknown"
 )
 
 // IsTerminal classifies the "no further automatic worker transitions"
@@ -99,7 +103,8 @@ func (s YouTubeDeliveryState) IsTerminal() bool {
 	switch s {
 	case YouTubeDeliveryVerified,
 		YouTubeDeliveryFailed,
-		YouTubeDeliveryDeadLetter:
+		YouTubeDeliveryDeadLetter,
+		YouTubeDeliveryUploadResultUnknown:
 		return true
 	}
 	return false
@@ -155,10 +160,11 @@ var youtubeDeliveryTransitionMap = map[YouTubeDeliveryState]map[YouTubeDeliveryS
 		YouTubeDeliveryBlockedAuth: true, // auth refresh failed
 	},
 	YouTubeDeliveryUploading: {
-		YouTubeDeliveryUploaded:    true, // videos.insert returned video_id
-		YouTubeDeliveryRetryWait:   true, // transient upload failure
-		YouTubeDeliveryBlockedAuth: true, // auth failure mid-upload
-		YouTubeDeliveryDeadLetter:  true, // retry budget exhausted
+		YouTubeDeliveryUploaded:            true, // videos.insert returned video_id
+		YouTubeDeliveryRetryWait:           true, // transient upload failure
+		YouTubeDeliveryBlockedAuth:         true, // auth failure mid-upload
+		YouTubeDeliveryDeadLetter:          true, // retry budget exhausted
+		YouTubeDeliveryUploadResultUnknown: true, // expired lease; remote result may exist
 	},
 	YouTubeDeliveryUploaded: {
 		YouTubeDeliveryProcessing:      true, // YouTube accepted; poll processingStatus
@@ -217,6 +223,8 @@ var youtubeDeliveryTransitionMap = map[YouTubeDeliveryState]map[YouTubeDeliveryS
 	// DeadLetter → terminal for the worker; the only exit is the operator
 	// retry in youtubeDeliveryOperatorTransitionMap.
 	YouTubeDeliveryDeadLetter: {},
+	// Unknown upload outcome must be reconciled before any retry.
+	YouTubeDeliveryUploadResultUnknown: {},
 }
 
 // youtubeDeliveryOperatorTransitionMap enumerates the transitions that may
