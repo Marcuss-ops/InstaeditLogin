@@ -143,7 +143,7 @@ func TestPostListPending_JoinWithPostsAppliesPredicate(t *testing.T) {
 	       pt.published_at,
 	       COALESCE(pt.provider_state, '') AS provider_state,
 	       COALESCE(pt.container_id, '') AS container_id,
-	       pt.provider_idempotency_key, pt.completed_at,
+	       pt.provider_idempotency_key, pt.completed_at, pt.attempt_count,
 	       p.publish_at,
 	       ROW_NUMBER() OVER (PARTITION BY pt.post_id ORDER BY pt.id ASC) AS child_position
 	FROM post_targets pt
@@ -154,15 +154,15 @@ func TestPostListPending_JoinWithPostsAppliesPredicate(t *testing.T) {
 )
 SELECT id, post_id, platform_account_id, status,
        platform_post_id, error_message, published_at,
-       provider_state, container_id, provider_idempotency_key, completed_at
+       provider_state, container_id, provider_idempotency_key, completed_at, attempt_count
 FROM pending
 ORDER BY child_position ASC, publish_at ASC NULLS FIRST, post_id ASC, id ASC
 LIMIT 100`,
 	).WithArgs(cutoff).
 		WillReturnRows(sqlmock.NewRows(
-			[]string{"id", "post_id", "platform_account_id", "status", "platform_post_id", "error_message", "published_at", "provider_state", "container_id", "provider_idempotency_key", "completed_at"},
-		).AddRow(101, 1, 1000, models.PostStatusScheduled, "", "", nil, "", "", nil, nil).
-			AddRow(102, 1, 1001, models.PostStatusScheduled, "", "", nil, "", "", nil, nil))
+			[]string{"id", "post_id", "platform_account_id", "status", "platform_post_id", "error_message", "published_at", "provider_state", "container_id", "provider_idempotency_key", "completed_at", "attempt_count"},
+		).AddRow(101, 1, 1000, models.PostStatusScheduled, "", "", nil, "", "", nil, nil, 7).
+			AddRow(102, 1, 1001, models.PostStatusScheduled, "", "", nil, "", "", nil, nil, 3))
 
 	targets, err := repo.ListPending(cutoff)
 	if err != nil {
@@ -173,5 +173,8 @@ LIMIT 100`,
 	}
 	if targets[0].PostID != 1 || targets[1].PostID != 1 {
 		t.Errorf("post_id round-trip: %+v", targets)
+	}
+	if targets[0].AttemptCount != 7 || targets[1].AttemptCount != 3 {
+		t.Errorf("attempt_count round-trip: got %d/%d, want 7/3", targets[0].AttemptCount, targets[1].AttemptCount)
 	}
 }

@@ -241,7 +241,8 @@ func (r *PostRepository) ListPending(before time.Time) ([]models.PostTarget, err
 		t := models.PostTarget{}
 		if err := rows.Scan(&t.ID, &t.PostID, &t.PlatformAccountID, &t.Status,
 			&t.PlatformPostID, &t.ErrorMessage, &t.PublishedAt,
-			&t.ProviderState, &t.ContainerID, &t.ProviderIdempotencyKey, &t.CompletedAt); err != nil {
+			&t.ProviderState, &t.ContainerID, &t.ProviderIdempotencyKey, &t.CompletedAt,
+			&t.AttemptCount); err != nil {
 			return nil, fmt.Errorf("failed to scan post_target: %w", err)
 		}
 		targets = append(targets, t)

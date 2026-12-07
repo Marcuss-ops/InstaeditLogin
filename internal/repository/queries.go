@@ -121,7 +121,7 @@ const qSelectPublishingTargets = `SELECT id, post_id, platform_account_id, statu
 const qSelectPendingTargets = `SELECT pt.id, pt.post_id, pt.platform_account_id, pt.status,
 	        COALESCE(pt.platform_post_id, ''), COALESCE(pt.error_message, ''), pt.published_at,
 	        COALESCE(pt.provider_state, ''), COALESCE(pt.container_id, ''),
-	        pt.provider_idempotency_key, pt.completed_at
+	        pt.provider_idempotency_key, pt.completed_at, pt.attempt_count
 	 FROM post_targets pt
 	 JOIN posts p ON p.id = pt.post_id
 	 WHERE (pt.status = 'queued' OR pt.status = 'waiting_provider')
@@ -143,7 +143,7 @@ const qSelectPendingTargetsFair = `WITH pending AS (
 	       pt.published_at,
 	       COALESCE(pt.provider_state, '') AS provider_state,
 	       COALESCE(pt.container_id, '') AS container_id,
-	       pt.provider_idempotency_key, pt.completed_at,
+	       pt.provider_idempotency_key, pt.completed_at, pt.attempt_count,
 	       p.publish_at,
 	       ROW_NUMBER() OVER (PARTITION BY pt.post_id ORDER BY pt.id ASC) AS child_position
 	FROM post_targets pt
@@ -154,7 +154,7 @@ const qSelectPendingTargetsFair = `WITH pending AS (
 )
 SELECT id, post_id, platform_account_id, status,
        platform_post_id, error_message, published_at,
-       provider_state, container_id, provider_idempotency_key, completed_at
+       provider_state, container_id, provider_idempotency_key, completed_at, attempt_count
 FROM pending
 ORDER BY child_position ASC, publish_at ASC NULLS FIRST, post_id ASC, id ASC
 LIMIT 100`
