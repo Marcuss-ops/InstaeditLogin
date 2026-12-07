@@ -32,6 +32,19 @@ type YouTubeVideoStatusChecker interface {
 	GetYouTubeVideo(ctx context.Context, accessToken, videoID string) (*models.YouTubeVideoDetails, error)
 }
 
+func youtubeVideoAlreadyMatches(details *models.YouTubeVideoDetails, privacy string, publishAt *time.Time, title, description string) bool {
+	if details == nil || publishAt != nil || !strings.EqualFold(strings.TrimSpace(details.Privacy), strings.TrimSpace(privacy)) {
+		return false
+	}
+	if title != "" && details.Title != title {
+		return false
+	}
+	if description != "" && details.Description != description {
+		return false
+	}
+	return true
+}
+
 func (w *PublishWorker) publishYouTubePhase2(ctx context.Context, target *models.PostTarget, account *models.PlatformAccount, post *models.Post, oauthToken *models.OAuthToken, payload models.PublishPayload) (handled bool, err error) {
 	// PHASE 2 BYPASS (Blocco #1 followup — Migration 077 contract):
 	// When Phase 1 (upload_worker.MarkYouTubeUploaded) has stamped a
@@ -128,8 +141,20 @@ func (w *PublishWorker) publishYouTubePhase2(ctx context.Context, target *models
 					// (which would surface as a vet `no new variables
 					// on left side of :=` error).
 					effectivePrivacy, effectivePublishAt := services.CoercePrivacyForUpdate(payload.PrivacyLevel, post.PublishAt, time.Now())
+					checker, checkerOK := raw.(YouTubeVideoStatusChecker)
+					alreadyMatches := false
+					if checkerOK {
+						current, readErr := checker.GetYouTubeVideo(ctx, oauthToken.AccessToken, *ytPub.YouTubeVideoID)
+						alreadyMatches = readErr == nil && youtubeVideoAlreadyMatches(current, effectivePrivacy, effectivePublishAt, post.Title, post.Caption)
+					}
 					if err := w.markExternalDeliveryPublishing(ctx, post, *ytPub.YouTubeVideoID); err != nil {
 						return false, fmt.Errorf("persist Velox publishing state: %w", err)
+					}
+					if alreadyMatches {
+						w.logger.Info("publish worker: skipping redundant YouTube privacy update after verified read-back",
+							"target_id", target.ID, "video_id", *ytPub.YouTubeVideoID,
+							"privacy", effectivePrivacy)
+						return w.markYouTubeTargetPublished(ctx, target, account, ytPub, post, effectivePrivacy)
 					}
 					if err := updater.UpdateVideoPrivacy(
 						ctx,
@@ -176,7 +201,6 @@ func (w *PublishWorker) publishYouTubePhase2(ctx context.Context, target *models
 							return false, w.markFailed(target, "UpdateVideoPrivacy: "+err.Error())
 						}
 					} else {
-						checker, checkerOK := raw.(YouTubeVideoStatusChecker)
 						if !checkerOK {
 							w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_VERIFY_UNAVAILABLE", "YouTube visibility could not be verified; saved video retained for retry")
 							return false, w.markFailed(target, "YouTube provider missing video-status-check capability after privacy update")

@@ -9,6 +9,33 @@ import (
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
 )
 
+func TestYouTubeVideoAlreadyMatchesSkipsOnlyRedundantUpdates(t *testing.T) {
+	scheduledAt := time.Now().Add(time.Hour)
+	cases := []struct {
+		name        string
+		details     *models.YouTubeVideoDetails
+		privacy     string
+		publishAt   *time.Time
+		title       string
+		description string
+		want        bool
+	}{
+		{"private unchanged", &models.YouTubeVideoDetails{Privacy: "private", Title: "title", Description: "description"}, "private", nil, "title", "description", true},
+		{"unlisted unchanged", &models.YouTubeVideoDetails{Privacy: "unlisted", Title: "title", Description: "description"}, "unlisted", nil, "title", "description", true},
+		{"privacy transition required", &models.YouTubeVideoDetails{Privacy: "private", Title: "title", Description: "description"}, "public", nil, "title", "description", false},
+		{"metadata update required", &models.YouTubeVideoDetails{Privacy: "private", Title: "old", Description: "description"}, "private", nil, "title", "description", false},
+		{"publish schedule update required", &models.YouTubeVideoDetails{Privacy: "private", Title: "title", Description: "description"}, "private", &scheduledAt, "title", "description", false},
+		{"missing evidence", nil, "private", nil, "title", "description", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := youtubeVideoAlreadyMatches(tc.details, tc.privacy, tc.publishAt, tc.title, tc.description); got != tc.want {
+				t.Fatalf("youtubeVideoAlreadyMatches() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestPublishTarget_YouTube_ReusesPhase1VideoID_VideosUpdate validates
 // the Phase-2 publish-bypass fix (Blocco #1 followup, P1 Migration 077).
 //
