@@ -63,7 +63,7 @@ func TestExternalDeliveryOperatorRetryDeadLetterUsesSavedYouTubeTarget(t *testin
 	mock.ExpectExec(regexp.QuoteMeta(`UPDATE post_targets SET status='queued', next_attempt_at=NOW(), next_retry_at=NOW(),
 		error_message='', last_error_code=NULL, completed_at=NULL, lease_owner_id=NULL, leased_until=NULL, heartbeat_at=NULL,
 		attempt_count=CASE WHEN $2=1 THEN 0 ELSE attempt_count END, version=version+1
-		WHERE id=$1 AND status IN ('failed','retrying','dlq','dead_letter')`)).
+		WHERE id=$1 AND status IN ('failed','retrying','dlq')`)).
 		WithArgs(int64(201), 1).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(regexp.QuoteMeta(qSelectTargetStatusesByPost)).

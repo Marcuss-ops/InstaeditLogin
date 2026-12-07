@@ -86,7 +86,7 @@ func (r *ExternalDeliveryRepository) RetryForPublish(ctx context.Context, id str
 		// Already queued or owned by a worker. The request is idempotent.
 		return "processing", nil
 	case string(models.PostStatusFailed), string(models.PostStatusRetrying):
-	case string(models.PostStatusDLQ), string(models.PostStatus("dead_letter")):
+	case string(models.PostStatusDLQ):
 		if !manualDeadLetterRetry {
 			return "", fmt.Errorf("%w: target status=%s", ErrExternalDeliveryRetryUnavailable, targetStatus)
 		}
@@ -103,7 +103,7 @@ func (r *ExternalDeliveryRepository) RetryForPublish(ctx context.Context, id str
 	allowedStatuses := `('failed','retrying')`
 	if manualDeadLetterRetry {
 		resetAttempts = 1
-		allowedStatuses = `('failed','retrying','dlq','dead_letter')`
+		allowedStatuses = `('failed','retrying','dlq')`
 	}
 	query := `UPDATE post_targets SET status='queued', next_attempt_at=NOW(), next_retry_at=NOW(),
 		error_message='', last_error_code=NULL, completed_at=NULL, lease_owner_id=NULL, leased_until=NULL, heartbeat_at=NULL,
