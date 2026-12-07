@@ -64,7 +64,7 @@ func TestVeloxDestinationVideosReturnsPrivateOnlyAndCopyright(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if len(body.Items) != 1 || body.Items[0].ID != "private1" || body.Items[0].Copyright == nil || body.Items[0].Copyright.Status != "clear" || body.NextPageToken != "page-2" {
+	if len(body.Items) != 1 || body.Items[0].ID != "private1" || body.Items[0].Copyright == nil || body.Items[0].Copyright.Status != "clear" || body.Items[0].CopyrightSource != "youtube_live" || body.Items[0].CopyrightCheckedAt == nil || body.NextPageToken != "page-2" {
 		t.Fatalf("unexpected response: %+v", body)
 	}
 }

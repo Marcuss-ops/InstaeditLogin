@@ -34,18 +34,20 @@ type destinationVideosResponse struct {
 }
 
 type destinationVideoWithCopyright struct {
-	ID             string                          `json:"id"`
-	VideoURL       string                          `json:"video_url"`
-	Title          string                          `json:"title"`
-	Description    string                          `json:"description,omitempty"`
-	ChannelID      string                          `json:"channel_id"`
-	ThumbnailURL   string                          `json:"thumbnail_url,omitempty"`
-	CategoryID     string                          `json:"category_id,omitempty"`
-	PrivacyStatus  string                          `json:"privacy_status"`
-	UploadStatus   string                          `json:"upload_status"`
-	PublishedAt    *time.Time                      `json:"published_at,omitempty"`
-	Copyright      *services.YouTubeCopyrightCheck `json:"copyright,omitempty"`
-	CopyrightError string                          `json:"copyright_error,omitempty"`
+	ID                 string                          `json:"id"`
+	VideoURL           string                          `json:"video_url"`
+	Title              string                          `json:"title"`
+	Description        string                          `json:"description,omitempty"`
+	ChannelID          string                          `json:"channel_id"`
+	ThumbnailURL       string                          `json:"thumbnail_url,omitempty"`
+	CategoryID         string                          `json:"category_id,omitempty"`
+	PrivacyStatus      string                          `json:"privacy_status"`
+	UploadStatus       string                          `json:"upload_status"`
+	PublishedAt        *time.Time                      `json:"published_at,omitempty"`
+	Copyright          *services.YouTubeCopyrightCheck `json:"copyright,omitempty"`
+	CopyrightSource    string                          `json:"copyright_source,omitempty"`
+	CopyrightCheckedAt *time.Time                      `json:"copyright_checked_at,omitempty"`
+	CopyrightError     string                          `json:"copyright_error,omitempty"`
 }
 
 // handleListDestinationVideos returns private videos for one authorized,
@@ -139,6 +141,9 @@ func (m *VeloxModule) handleListDestinationVideos(w http.ResponseWriter, req *ht
 				item.CopyrightError = "copyright_status_unavailable"
 			} else {
 				item.Copyright = check
+				item.CopyrightSource = "youtube_live"
+				checkedAt := time.Now().UTC()
+				item.CopyrightCheckedAt = &checkedAt
 			}
 		} else {
 			item.CopyrightError = "copyright_check_not_configured"
