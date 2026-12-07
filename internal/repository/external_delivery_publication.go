@@ -23,10 +23,10 @@ func (r *ExternalDeliveryRepository) RetryForPublish(ctx context.Context, id str
 		return "", fmt.Errorf("external delivery retry begin: %w", err)
 	}
 	defer tx.Rollback()
-	var postID sql.NullInt64
 	var mediaID sql.NullString
 	var deliveryStatus string
-	if err := tx.QueryRowContext(ctx, `SELECT post_id, platform_media_id, status FROM external_deliveries WHERE id=$1 FOR UPDATE`, strings.TrimSpace(id)).Scan(&postID, &mediaID, &deliveryStatus); err != nil {
+	var uploadJobID sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT platform_media_id, status, upload_job_id FROM external_deliveries WHERE id=$1 FOR UPDATE`, strings.TrimSpace(id)).Scan(&mediaID, &deliveryStatus, &uploadJobID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", fmt.Errorf("%w: id=%s", ErrExternalDeliveryNotFound, id)
 		}
@@ -39,23 +39,20 @@ func (r *ExternalDeliveryRepository) RetryForPublish(ctx context.Context, id str
 	if !manualDeadLetterRetry && deliveryStatus != string(models.ExternalDeliveryStatusRetryWait) && deliveryStatus != string(models.ExternalDeliveryStatusFailed) {
 		return "", fmt.Errorf("%w: delivery status=%s", ErrExternalDeliveryRetryUnavailable, deliveryStatus)
 	}
-	if !postID.Valid || !mediaID.Valid || strings.TrimSpace(mediaID.String) == "" {
+	if !mediaID.Valid || strings.TrimSpace(mediaID.String) == "" {
 		return "", fmt.Errorf("%w: delivery has no saved platform media id", ErrExternalDeliveryRetryUnavailable)
-	}
-	var uploadJobID sql.NullInt64
-	if err := tx.QueryRowContext(ctx, `SELECT upload_job_id FROM external_deliveries WHERE id=$1`, strings.TrimSpace(id)).Scan(&uploadJobID); err != nil {
-		return "", fmt.Errorf("external delivery retry upload-job lookup: %w", err)
 	}
 	if !uploadJobID.Valid || uploadJobID.Int64 <= 0 {
 		return "", fmt.Errorf("%w: delivery has no linked upload job", ErrExternalDeliveryRetryUnavailable)
 	}
 	var targetID int64
+	var postID int64
 	var targetStatus string
-	err = tx.QueryRowContext(ctx, `SELECT p.id, p.status
+	err = tx.QueryRowContext(ctx, `SELECT p.id, p.post_id, p.status
 		FROM post_targets p
 		JOIN youtube_target_publications y ON y.post_target_id=p.id
-		WHERE y.upload_job_id=$1 AND p.post_id=$2
-		FOR UPDATE OF p`, uploadJobID.Int64, postID.Int64).Scan(&targetID, &targetStatus)
+		WHERE y.upload_job_id=$1
+		FOR UPDATE OF p`, uploadJobID.Int64).Scan(&targetID, &postID, &targetStatus)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("%w: linked post has no target", ErrExternalDeliveryRetryUnavailable)
 	}
@@ -96,7 +93,7 @@ func (r *ExternalDeliveryRepository) RetryForPublish(ctx context.Context, id str
 	if err := lockTargetTx(tx, targetID); err != nil {
 		return "", fmt.Errorf("external delivery retry lock target: %w", err)
 	}
-	if err := lockPostTx(tx, postID.Int64); err != nil {
+	if err := lockPostTx(tx, postID); err != nil {
 		return "", fmt.Errorf("external delivery retry lock post: %w", err)
 	}
 	resetAttempts := 0
@@ -120,11 +117,11 @@ func (r *ExternalDeliveryRepository) RetryForPublish(ctx context.Context, id str
 	if updated != 1 {
 		return "", fmt.Errorf("%w: linked target changed before retry", ErrExternalDeliveryRetryUnavailable)
 	}
-	if err := persistAggregatePostStatusLockedTx(tx, postID.Int64); err != nil {
+	if err := persistAggregatePostStatusLockedTx(tx, postID); err != nil {
 		return "", fmt.Errorf("external delivery retry aggregate: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE external_deliveries SET status='retry_wait', next_attempt_at=NOW(), updated_at=NOW(), completed_at=NULL,
-		last_error_code=NULL, last_error_message=NULL WHERE id=$1`, strings.TrimSpace(id)); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE external_deliveries SET status='retry_wait', post_id=COALESCE(post_id,$2), next_attempt_at=NOW(), updated_at=NOW(), completed_at=NULL,
+		last_error_code=NULL, last_error_message=NULL WHERE id=$1`, strings.TrimSpace(id), postID); err != nil {
 		return "", fmt.Errorf("external delivery retry journal: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

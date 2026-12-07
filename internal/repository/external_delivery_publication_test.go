@@ -19,9 +19,9 @@ func TestExternalDeliveryRetryRequiresSavedPlatformMedia(t *testing.T) {
 	defer db.Close()
 	repo := NewExternalDeliveryRepository(db)
 	mock.ExpectBegin()
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT post_id, platform_media_id, status FROM external_deliveries WHERE id=$1 FOR UPDATE`)).
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT platform_media_id, status, upload_job_id FROM external_deliveries WHERE id=$1 FOR UPDATE`)).
 		WithArgs("delivery-no-media").
-		WillReturnRows(sqlmock.NewRows([]string{"post_id", "platform_media_id", "status"}).AddRow(sql.NullInt64{}, sql.NullString{}, "retry_wait"))
+		WillReturnRows(sqlmock.NewRows([]string{"platform_media_id", "status", "upload_job_id"}).AddRow(sql.NullString{}, "retry_wait", sql.NullInt64{}))
 	mock.ExpectRollback()
 	if _, err := repo.RetryForPublish(context.Background(), "delivery-no-media"); !errors.Is(err, ErrExternalDeliveryRetryUnavailable) {
 		t.Fatalf("RetryForPublish error = %v; want safe-retry refusal", err)
