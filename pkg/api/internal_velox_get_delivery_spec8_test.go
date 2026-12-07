@@ -15,11 +15,11 @@ func TestHandleGetInternalDelivery_Spec8_PublishStatus_MappingExhaustive(t *test
 		in   models.ExternalDeliveryStatus
 		want string
 	}{
-		{models.ExternalDeliveryStatusAccepted, "waiting_thumbnail"},
-		{models.ExternalDeliveryStatusDownloading, "waiting_thumbnail"},
-		{models.ExternalDeliveryStatusArtifactVerified, "waiting_thumbnail"},
-		{models.ExternalDeliveryStatusIngestCompleted, "waiting_thumbnail"},
-		{models.ExternalDeliveryStatusPublishing, "waiting_thumbnail"},
+		{models.ExternalDeliveryStatusAccepted, "processing"},
+		{models.ExternalDeliveryStatusDownloading, "processing"},
+		{models.ExternalDeliveryStatusArtifactVerified, "processing"},
+		{models.ExternalDeliveryStatusIngestCompleted, "processing"},
+		{models.ExternalDeliveryStatusPublishing, "processing"},
 		{models.ExternalDeliveryStatusQueued, "scheduled"},
 		{models.ExternalDeliveryStatusRetryWait, "retry_wait"},
 		{models.ExternalDeliveryStatusBlockedAuth, "blocked"},
@@ -273,6 +273,12 @@ func TestHandleGetInternalDelivery_Spec8_PublishedAlias_YoutubeVideoID(t *testin
 	}
 	if got.YouTubeVideoID != "AbCd1234" {
 		t.Errorf("YouTubeVideoID: want AbCd1234, got %q", got.YouTubeVideoID)
+	}
+	if got.RemoteMediaID != "AbCd1234" {
+		t.Errorf("RemoteMediaID: want AbCd1234 for Master reconciliation, got %q", got.RemoteMediaID)
+	}
+	if got.RemoteMediaURL != "https://www.youtube.com/watch?v=AbCd1234" {
+		t.Errorf("RemoteMediaURL: want persisted platform URL, got %q", got.RemoteMediaURL)
 	}
 	body := w.Body.String()
 	for _, legacy := range []string{"\"id\"", "\"status\"", "retry_wait_reason", "platform_media_id", "platform_url", "published_at"} {

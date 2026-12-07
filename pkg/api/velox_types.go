@@ -190,6 +190,8 @@ type VeloxGetDeliveryResponse struct {
 	Target           VeloxGetDeliveryTarget `json:"target"`
 	PublishStatus    string                 `json:"publish_status"`
 	ThumbnailStatus  string                 `json:"thumbnail_status"`
+	RemoteMediaID    string                 `json:"remote_media_id,omitempty"`
+	RemoteMediaURL   string                 `json:"remote_media_url,omitempty"`
 	YouTubeVideoID   string                 `json:"youtube_video_id,omitempty"`
 	Privacy          string                 `json:"privacy,omitempty"`
 	LastErrorCode    string                 `json:"last_error_code,omitempty"`

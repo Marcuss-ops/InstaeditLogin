@@ -39,8 +39,8 @@ func TestHandleGetInternalDelivery_Happy_Accepted(t *testing.T) {
 	if got.DeliveryID != "sdel_01JABC" {
 		t.Errorf("DeliveryID = %q; want sdel_01JABC", got.DeliveryID)
 	}
-	if got.PublishStatus != "waiting_thumbnail" {
-		t.Errorf("PublishStatus = %q; want waiting_thumbnail", got.PublishStatus)
+	if got.PublishStatus != "processing" {
+		t.Errorf("PublishStatus = %q; want processing", got.PublishStatus)
 	}
 	if got.ThumbnailStatus != "pending" {
 		t.Errorf("ThumbnailStatus = %q; want pending", got.ThumbnailStatus)

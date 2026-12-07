@@ -79,6 +79,8 @@ func (m *VeloxModule) handleGetInternalDelivery(w http.ResponseWriter, req *http
 		Target:          m.resolveDeliveryTarget(req.Context(), delivery),
 		PublishStatus:   mapExternalDeliveryStatusToPublishStatus(delivery.Status),
 		ThumbnailStatus: mapExternalDeliveryStatusToThumbnailStatus(delivery.Status),
+		RemoteMediaID:   youtubeVideoID,
+		RemoteMediaURL:  strFromPtr(delivery.PlatformURL),
 		YouTubeVideoID:  youtubeVideoID,
 		Privacy:         privacyStatusFromMetadata(delivery.Metadata),
 		CreatedAt:       delivery.CreatedAt,
@@ -186,13 +188,10 @@ func (m *VeloxModule) resolveDeliveryTarget(ctx context.Context, delivery *model
 //   - retry_wait → retry_wait
 //   - queued → scheduled (publish_at-elapsed pre-state; spec §10.1)
 //   - accepted | downloading | artifact_verified | ingest_completed |
-//     publishing → waiting_thumbnail
+//     publishing → processing
 //
-// The "waiting_thumbnail" bucket collapses the 5-state
-// happy-path forward into one operator-facing word because
-// dashboards care about "still working" vs "needs reauth"
-// vs "done" — fine-grained state is in the parallel `status`
-// field (mirrors the 11-value enum verbatim).
+// Keep the remote lifecycle visible to callers that reconcile the
+// asynchronous delivery. Thumbnail progress remains a separate field.
 func mapExternalDeliveryStatusToPublishStatus(s models.ExternalDeliveryStatus) string {
 	switch s {
 	case models.ExternalDeliveryStatusPublished:
@@ -211,7 +210,7 @@ func mapExternalDeliveryStatusToPublishStatus(s models.ExternalDeliveryStatus) s
 		models.ExternalDeliveryStatusArtifactVerified,
 		models.ExternalDeliveryStatusIngestCompleted,
 		models.ExternalDeliveryStatusPublishing:
-		return "waiting_thumbnail"
+		return "processing"
 	}
 	return ""
 }

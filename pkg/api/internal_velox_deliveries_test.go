@@ -158,8 +158,8 @@ func TestGetInternalDelivery_ExtendedShape_Accepted(t *testing.T) {
 	if got.DeliveryID != "sdel_01JNEW" {
 		t.Errorf("DeliveryID = %q; want sdel_01JNEW", got.DeliveryID)
 	}
-	if got.PublishStatus != "waiting_thumbnail" {
-		t.Errorf("PublishStatus = %q; want waiting_thumbnail", got.PublishStatus)
+	if got.PublishStatus != "processing" {
+		t.Errorf("PublishStatus = %q; want processing", got.PublishStatus)
 	}
 	if got.ThumbnailStatus != "pending" {
 		t.Errorf("ThumbnailStatus = %q; want pending", got.ThumbnailStatus)
