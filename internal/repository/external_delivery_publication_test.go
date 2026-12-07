@@ -31,6 +31,98 @@ func TestExternalDeliveryRetryRequiresSavedPlatformMedia(t *testing.T) {
 	}
 }
 
+func TestExternalDeliveryOperatorRetryDeadLetterUsesSavedYouTubeTarget(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := NewExternalDeliveryRepository(db)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT platform_media_id, status, upload_job_id FROM external_deliveries WHERE id=$1 FOR UPDATE`)).
+		WithArgs("delivery-dead-letter").
+		WillReturnRows(sqlmock.NewRows([]string{"platform_media_id", "status", "upload_job_id"}).AddRow("video-91", "dead_letter", int64(91)))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT p.id, p.post_id, p.status
+		FROM post_targets p
+		JOIN youtube_target_publications y ON y.post_target_id=p.id
+		WHERE y.upload_job_id=$1
+		FOR UPDATE OF p`)).
+		WithArgs(int64(91)).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "post_id", "status"}).AddRow(int64(201), int64(101), "dlq"))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT youtube_video_id, state::text
+			FROM youtube_target_publications WHERE upload_job_id=$1`)).
+		WithArgs(int64(91)).
+		WillReturnRows(sqlmock.NewRows([]string{"youtube_video_id", "state"}).AddRow("video-91", "youtube_uploaded"))
+	mock.ExpectQuery(regexp.QuoteMeta(qLockTargetForAggregate)).
+		WithArgs(int64(201)).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(201)))
+	mock.ExpectQuery(regexp.QuoteMeta(qLockPostForAggregate)).
+		WithArgs(int64(101)).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(101)))
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE post_targets SET status='queued', next_attempt_at=NOW(), next_retry_at=NOW(),
+		error_message='', last_error_code=NULL, completed_at=NULL, lease_owner_id=NULL, leased_until=NULL, heartbeat_at=NULL,
+		attempt_count=CASE WHEN $2=1 THEN 0 ELSE attempt_count END, version=version+1
+		WHERE id=$1 AND status IN ('failed','retrying','dlq','dead_letter')`)).
+		WithArgs(int64(201), 1).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(regexp.QuoteMeta(qSelectTargetStatusesByPost)).
+		WithArgs(int64(101)).
+		WillReturnRows(sqlmock.NewRows([]string{"status"}).AddRow("queued"))
+	mock.ExpectExec(regexp.QuoteMeta(qUpdatePostAggregateStatus)).
+		WithArgs("queued", int64(101)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE external_deliveries SET status='retry_wait', post_id=COALESCE(post_id,$2), next_attempt_at=NOW(), updated_at=NOW(), completed_at=NULL,
+		last_error_code=NULL, last_error_message=NULL WHERE id=$1`)).
+		WithArgs("delivery-dead-letter", int64(101)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	status, err := repo.RetryForPublish(context.Background(), "delivery-dead-letter")
+	if err != nil {
+		t.Fatalf("RetryForPublish: %v", err)
+	}
+	if status != "processing" {
+		t.Fatalf("RetryForPublish status=%q, want processing", status)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalDeliveryOperatorRetryDeadLetterRejectsMismatchedYouTubeID(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := NewExternalDeliveryRepository(db)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT platform_media_id, status, upload_job_id FROM external_deliveries WHERE id=$1 FOR UPDATE`)).
+		WithArgs("delivery-dead-letter").
+		WillReturnRows(sqlmock.NewRows([]string{"platform_media_id", "status", "upload_job_id"}).AddRow("video-91", "dead_letter", int64(91)))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT p.id, p.post_id, p.status
+		FROM post_targets p
+		JOIN youtube_target_publications y ON y.post_target_id=p.id
+		WHERE y.upload_job_id=$1
+		FOR UPDATE OF p`)).
+		WithArgs(int64(91)).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "post_id", "status"}).AddRow(int64(201), int64(101), "dlq"))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT youtube_video_id, state::text
+			FROM youtube_target_publications WHERE upload_job_id=$1`)).
+		WithArgs(int64(91)).
+		WillReturnRows(sqlmock.NewRows([]string{"youtube_video_id", "state"}).AddRow("video-92", "youtube_uploaded"))
+	mock.ExpectRollback()
+
+	if _, err := repo.RetryForPublish(context.Background(), "delivery-dead-letter"); !errors.Is(err, ErrExternalDeliveryRetryUnavailable) {
+		t.Fatalf("RetryForPublish error=%v, want safe-retry refusal", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestExternalDeliveryStampPlatformMediaByUploadJobID(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
