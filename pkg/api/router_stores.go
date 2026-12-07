@@ -136,6 +136,13 @@ type UserStore interface {
 	CountActiveAccountsOnConnection(ctx context.Context, oauthConnectionID, excludeAccountID int64) (int64, error)
 }
 
+// YouTubeUnknownUploadStore is the narrow persistence contract used by the
+// operator recovery endpoint for uploads whose YouTube response was lost.
+type YouTubeUnknownUploadStore interface {
+	FindByPostTargetID(ctx context.Context, postTargetID int64) (*models.YouTubeTargetPublication, error)
+	ReconcileUnknownUpload(ctx context.Context, publicationID int64, videoID string) error
+}
+
 type WorkspaceStore interface {
 	Create(w *models.Workspace) error
 	FindByID(id int64) (*models.Workspace, error)

@@ -292,19 +292,30 @@ func TestYouTubeDeliveryState_CanOperatorTransitionTo(t *testing.T) {
 	if !YouTubeDeliveryDeadLetter.CanOperatorTransitionTo(YouTubeDeliveryRetryWait) {
 		t.Error("operator retry dead_letter → retry_wait must be legal")
 	}
+	if !YouTubeDeliveryUploadResultUnknown.CanOperatorTransitionTo(YouTubeDeliveryUploaded) {
+		t.Error("operator reconciliation upload_result_unknown → youtube_uploaded must be legal")
+	}
+	if YouTubeDeliveryUploadResultUnknown.CanTransitionTo(YouTubeDeliveryUploaded) {
+		t.Error("worker upload_result_unknown → youtube_uploaded must be illegal (operator-only)")
+	}
 	// The worker gate must reject the same pair.
 	if YouTubeDeliveryDeadLetter.CanTransitionTo(YouTubeDeliveryRetryWait) {
 		t.Error("worker CanTransitionTo(dead_letter → retry_wait) must be illegal (operator-only)")
 	}
 	// No other operator transitions exist today.
 	for _, s := range allYouTubeDeliveryStates {
-		if s == YouTubeDeliveryDeadLetter {
+		if s == YouTubeDeliveryDeadLetter || s == YouTubeDeliveryUploadResultUnknown {
 			continue
 		}
 		for _, tgt := range allYouTubeDeliveryStates {
 			if s.CanOperatorTransitionTo(tgt) {
 				t.Errorf("unexpected operator transition %s → %s", s, tgt)
 			}
+		}
+	}
+	for _, tgt := range allYouTubeDeliveryStates {
+		if tgt != YouTubeDeliveryUploaded && YouTubeDeliveryUploadResultUnknown.CanOperatorTransitionTo(tgt) {
+			t.Errorf("unexpected operator transition upload_result_unknown → %s", tgt)
 		}
 	}
 	// Defensive: empty / unknown.

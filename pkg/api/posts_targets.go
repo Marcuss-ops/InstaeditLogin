@@ -2,12 +2,17 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
+	"github.com/Marcuss-ops/InstaeditLogin/internal/repository"
+	"github.com/Marcuss-ops/InstaeditLogin/internal/services"
 )
 
 // AddTargetRequest is the JSON body for POST /posts/{id}/targets.
@@ -287,4 +292,92 @@ func (r *Router) handleRetryTarget(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "queued"})
+}
+
+// handleReconcileUnknownYouTubeUpload safely attaches an operator-supplied
+// YouTube ID to a delivery quarantined after an upload timeout. The ID is
+// accepted only after OAuth read-back confirms the same channel and private
+// visibility; this endpoint never initiates or repeats an upload.
+func (r *Router) handleReconcileUnknownYouTubeUpload(w http.ResponseWriter, req *http.Request) {
+	if r.postStore == nil || r.youtubeUnknownUploadStore == nil || r.userRepo == nil || r.vault == nil || r.youTubeSvc == nil {
+		writeError(w, http.StatusNotImplemented, "YouTube upload reconciliation is not configured")
+		return
+	}
+	userID, ok := requireUserID(w, req, r)
+	if !ok {
+		return
+	}
+	targetID, err := strconv.ParseInt(chi.URLParam(req, "id"), 10, 64)
+	if err != nil || targetID <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid target id")
+		return
+	}
+	var body struct {
+		YouTubeVideoID string `json:"youtube_video_id"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil || strings.TrimSpace(body.YouTubeVideoID) == "" {
+		writeError(w, http.StatusBadRequest, "youtube_video_id is required")
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "request must contain one JSON object")
+		return
+	}
+	videoID := strings.TrimSpace(body.YouTubeVideoID)
+	target, err := r.postStore.FindTargetByID(targetID)
+	if err != nil || target == nil {
+		writeError(w, http.StatusNotFound, "post target not found")
+		return
+	}
+	account, err := r.userRepo.FindPlatformAccountByID(target.PlatformAccountID)
+	if err != nil || account == nil || account.UserID != userID || account.Platform != models.PlatformYouTube {
+		writeError(w, http.StatusNotFound, "post target not found")
+		return
+	}
+	pub, err := r.youtubeUnknownUploadStore.FindByPostTargetID(req.Context(), targetID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "load YouTube delivery: "+err.Error())
+		return
+	}
+	if pub == nil || pub.PlatformAccountID != account.ID || pub.State != string(models.YouTubeDeliveryUploadResultUnknown) || pub.YouTubeVideoID != nil {
+		writeError(w, http.StatusConflict, "delivery is not awaiting upload reconciliation")
+		return
+	}
+	token, err := r.vault.Renew(req.Context(), account.ID, models.TokenTypeBearer, r.youTubeSvc.RefreshOAuthToken)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "YouTube authorization could not be refreshed")
+		return
+	}
+	video, err := r.youTubeSvc.GetYouTubeVideo(req.Context(), token.AccessToken, videoID)
+	if err != nil {
+		if errors.Is(err, services.ErrYouTubeVideoNotFound) {
+			writeError(w, http.StatusNotFound, "video not found on this channel")
+		} else {
+			writeError(w, http.StatusBadGateway, "YouTube could not verify the video")
+		}
+		return
+	}
+	if video == nil || video.ID != videoID || video.ChannelID != account.PlatformUserID {
+		writeError(w, http.StatusNotFound, "video not found on this channel")
+		return
+	}
+	if !strings.EqualFold(video.Privacy, "private") {
+		writeError(w, http.StatusConflict, "only a verified private video can be reconciled")
+		return
+	}
+	if err := r.youtubeUnknownUploadStore.ReconcileUnknownUpload(req.Context(), pub.ID, videoID); err != nil {
+		if errors.Is(err, repository.ErrYouTubeVideoAlreadyBound) || errors.Is(err, repository.ErrYouTubeUploadNotReconcileable) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "save YouTube delivery reconciliation: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"state": "youtube_uploaded", "youtube_video_id": videoID,
+		"privacy": "private", "next_step": "processing_reconciliation",
+	})
 }

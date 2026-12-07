@@ -53,6 +53,82 @@ func (r *ContentPackageRepository) FindSchedule(ctx context.Context, packageID i
 	return s, err
 }
 
+// ListCalendarPackages returns scheduled packages within [from, to), ordered
+// by publish time. The range and limit are validated at the API boundary;
+// this repository still rejects invalid values so internal callers fail
+// closed as well.
+func (r *ContentPackageRepository) ListCalendarPackages(ctx context.Context, workspaceID int64, from, to time.Time, limit int) ([]ContentPackageCalendarRecord, error) {
+	if workspaceID <= 0 || !from.Before(to) || limit <= 0 || limit > 250 {
+		return nil, fmt.Errorf("list content package calendar: invalid workspace, date range, or limit")
+	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT p.id, p.workspace_id, p.created_by, p.source_type,
+		       p.drive_account_id, p.drive_file_id, p.source_filename, p.source_fingerprint,
+		       p.velox_project_id, p.source_language, p.current_metadata_revision_id,
+		       p.current_cover_media_id, p.current_cover_template_version_id,
+		       p.state, p.version, p.created_at, p.updated_at,
+		       m.id, m.content_package_id, m.revision_number, m.source_language,
+		       m.title, m.description, m.tags, m.created_by, m.created_at,
+		       s.id, s.content_package_id, s.scheduled_at, s.prepare_at, s.timezone,
+		       s.status, s.package_version, s.created_at, s.updated_at,
+		       s.attempt_count, s.next_attempt_at
+		 FROM content_packages p
+		 LEFT JOIN content_metadata_revisions m ON m.id=p.current_metadata_revision_id
+		 JOIN content_schedules s ON s.content_package_id=p.id
+		 WHERE p.workspace_id=$1 AND s.scheduled_at >= $2 AND s.scheduled_at < $3
+		 ORDER BY s.scheduled_at ASC, p.id ASC
+		 LIMIT $4`, workspaceID, from, to, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list content package calendar: %w", err)
+	}
+	defer rows.Close()
+	items := make([]ContentPackageCalendarRecord, 0)
+	for rows.Next() {
+		pkg := &models.ContentPackage{}
+		schedule := &models.ContentSchedule{}
+		metadata := &models.ContentMetadataRevision{}
+		var metadataID sql.NullInt64
+		var metadataPackageID, revisionNumber, metadataCreatedBy sql.NullInt64
+		var sourceLanguage, title, description sql.NullString
+		var tags []byte
+		var metadataCreatedAt sql.NullTime
+		if err := rows.Scan(
+			&pkg.ID, &pkg.WorkspaceID, &pkg.CreatedBy, &pkg.SourceType,
+			&pkg.DriveAccountID, &pkg.DriveFileID, &pkg.SourceFilename,
+			&pkg.SourceFingerprint, &pkg.VeloxProjectID, &pkg.SourceLanguage,
+			&pkg.CurrentMetadataRevisionID, &pkg.CurrentCoverMediaID,
+			&pkg.CurrentCoverTemplateVersionID, &pkg.State, &pkg.Version,
+			&pkg.CreatedAt, &pkg.UpdatedAt,
+			&metadataID, &metadataPackageID, &revisionNumber, &sourceLanguage,
+			&title, &description, &tags, &metadataCreatedBy, &metadataCreatedAt,
+			&schedule.ID, &schedule.ContentPackageID, &schedule.ScheduledAt,
+			&schedule.PrepareAt, &schedule.Timezone, &schedule.Status,
+			&schedule.PackageVersion, &schedule.CreatedAt, &schedule.UpdatedAt,
+			&schedule.AttemptCount, &schedule.NextAttemptAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan content package calendar row: %w", err)
+		}
+		if metadataID.Valid {
+			metadata.ID = metadataID.Int64
+			metadata.ContentPackageID = metadataPackageID.Int64
+			metadata.RevisionNumber = revisionNumber.Int64
+			metadata.SourceLanguage = sourceLanguage.String
+			metadata.Title = title.String
+			metadata.Description = description.String
+			metadata.Tags = tags
+			metadata.CreatedBy = metadataCreatedBy.Int64
+			metadata.CreatedAt = metadataCreatedAt.Time
+		} else {
+			metadata = nil
+		}
+		items = append(items, ContentPackageCalendarRecord{Package: pkg, Metadata: metadata, Schedule: schedule})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate content package calendar rows: %w", err)
+	}
+	return items, nil
+}
+
 func (r *ContentPackageRepository) ClaimDueSchedules(ctx context.Context, workerID string, lease time.Duration, limit int) ([]*models.ContentSchedule, error) {
 	if workerID == "" {
 		return nil, errors.New("worker id is required")

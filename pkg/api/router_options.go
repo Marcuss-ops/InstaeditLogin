@@ -54,6 +54,10 @@ func WithCoverLibraryStore(store CoverLibraryStore) RouterOption {
 func WithPostStore(repo PostStore) RouterOption {
 	return func(r *Router) { r.postStore = repo }
 }
+
+func WithYouTubeUnknownUploadStore(store YouTubeUnknownUploadStore) RouterOption {
+	return func(r *Router) { r.youtubeUnknownUploadStore = store }
+}
 func WithStorageProvider(p StorageProvider) RouterOption {
 	return func(r *Router) { r.storageProvider = p }
 }

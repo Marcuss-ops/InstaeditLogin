@@ -56,6 +56,11 @@ type YouTubeTargetPublicationStore interface {
 	// when 0 rows match the id — the upload_worker surfaces this as
 	// a parent-job retry signal (same shape as MarkYouTubeUploaded).
 	MarkYouTubeUploadedAtomic(ctx context.Context, id int64, videoID string) error
+	// ReconcileUnknownUpload binds a YouTube video verified by an operator
+	// to a delivery parked after an upload lease expired. It only accepts
+	// upload_result_unknown rows with no saved video ID and never makes them
+	// upload-claimable again.
+	ReconcileUnknownUpload(ctx context.Context, id int64, videoID string) error
 	// ClearYouTubeUpload (Blocco #1 followup — Finding #4
 	// orphan-video recovery) nullifies the Phase-1 youtube_video_id
 	// stamp + resets status to 'upload_session_initiated' and

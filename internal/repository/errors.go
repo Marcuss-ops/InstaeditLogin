@@ -94,7 +94,9 @@ var (
 	// maps this to HTTP 409 (the second CreatePost hit the fan-out
 	// already landed). NOT a precondition failure — clients can recover
 	// by GETting the post and continuing from the existing fan-out.
-	ErrPostTargetDuplicate = errors.New("post target already exists for this post + platform account")
+	ErrPostTargetDuplicate           = errors.New("post target already exists for this post + platform account")
+	ErrYouTubeVideoAlreadyBound      = errors.New("YouTube video is already bound to another delivery")
+	ErrYouTubeUploadNotReconcileable = errors.New("YouTube delivery is not awaiting upload reconciliation")
 
 	// ErrProviderIdempotencyConflict is returned when a save
 	// (typically SetProviderIdempotencyKey or Create on a target

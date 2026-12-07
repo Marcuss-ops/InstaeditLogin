@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -59,6 +60,113 @@ func contentPackageID(w http.ResponseWriter, req *http.Request) (int64, bool) {
 		return 0, false
 	}
 	return id, true
+}
+
+// handleListContentPackageCalendar exposes scheduled content together with
+// its saved metadata, channel targets and current publication status. The
+// bounded date range keeps this read endpoint useful as a calendar source
+// without requiring callers to know package IDs first.
+func (r *Router) handleListContentPackageCalendar(w http.ResponseWriter, req *http.Request) {
+	if r.contentPackageStore == nil {
+		writeError(w, http.StatusServiceUnavailable, "content package store is not configured")
+		return
+	}
+	_, workspaceID, ok := r.contentPackageIdentity(w, req, false)
+	if !ok {
+		return
+	}
+	now := time.Now().UTC()
+	from, err := parseCalendarBound(req.URL.Query().Get("from"), now.Add(-7*24*time.Hour))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "from must be RFC3339")
+		return
+	}
+	to, err := parseCalendarBound(req.URL.Query().Get("to"), now.Add(30*24*time.Hour))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "to must be RFC3339")
+		return
+	}
+	if !from.Before(to) || to.Sub(from) > 180*24*time.Hour {
+		writeError(w, http.StatusBadRequest, "calendar range must be positive and no longer than 180 days")
+		return
+	}
+	limit := 100
+	if raw := strings.TrimSpace(req.URL.Query().Get("limit")); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || parsed <= 0 || parsed > 200 {
+			writeError(w, http.StatusBadRequest, "limit must be between 1 and 200")
+			return
+		}
+		limit = parsed
+	}
+	records, err := r.contentPackageStore.ListCalendarPackages(req.Context(), workspaceID, from, to, limit+1)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "list content package calendar: "+err.Error())
+		return
+	}
+	hasMore := len(records) > limit
+	if hasMore {
+		records = records[:limit]
+	}
+	accountIDs := make([]int64, 0)
+	seenAccounts := make(map[int64]bool)
+	packageIDs := make([]int64, 0, len(records))
+	for _, record := range records {
+		packageIDs = append(packageIDs, record.Package.ID)
+	}
+	targetsByPackage, err := r.contentPackageStore.ListCalendarTargets(req.Context(), packageIDs)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "list content package calendar targets: "+err.Error())
+		return
+	}
+	publicationsByPackage, err := r.contentPackageStore.ListCalendarPublicationStatuses(req.Context(), packageIDs)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "list content package calendar publication statuses: "+err.Error())
+		return
+	}
+	for _, record := range records {
+		targets := targetsByPackage[record.Package.ID]
+		for _, target := range targets {
+			if !seenAccounts[target.PlatformAccountID] {
+				seenAccounts[target.PlatformAccountID] = true
+				accountIDs = append(accountIDs, target.PlatformAccountID)
+			}
+		}
+	}
+	channelNames := r.resolveChannelNamesByIDs(req, accountIDs)
+	items := make([]contentPackageCalendarItem, 0, len(records))
+	for _, record := range records {
+		targets := targetsByPackage[record.Package.ID]
+		publications := publicationsByPackage[record.Package.ID]
+		if publications == nil {
+			publications = []*models.ContentPackagePublicationStatus{}
+		}
+		calendarTargets := make([]contentPackageCalendarTarget, 0, len(targets))
+		for _, target := range targets {
+			calendarTargets = append(calendarTargets, contentPackageCalendarTarget{
+				ContentPackageTarget: *target,
+				ChannelName:          channelNames[target.PlatformAccountID],
+			})
+		}
+		items = append(items, contentPackageCalendarItem{
+			Package: record.Package, Targets: calendarTargets, Metadata: record.Metadata,
+			Schedule: record.Schedule, Publications: publications,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": items, "from": from, "to": to, "count": len(items), "has_more": hasMore,
+	})
+}
+
+func parseCalendarBound(raw string, fallback time.Time) (time.Time, error) {
+	if strings.TrimSpace(raw) == "" {
+		return fallback.UTC(), nil
+	}
+	value, err := time.Parse(time.RFC3339, strings.TrimSpace(raw))
+	if err != nil {
+		return time.Time{}, err
+	}
+	return value.UTC(), nil
 }
 
 // platformAccountBatchFetcher is the narrow optional capability used by

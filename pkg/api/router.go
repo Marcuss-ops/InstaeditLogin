@@ -29,17 +29,18 @@ type Router struct {
 	// returns a handler that captures that mux; concurrent callers must
 	// not race while assigning r.mux or registering routes. The lock is
 	// intentionally per Router, so independent routers remain concurrent.
-	setupMu               sync.Mutex
-	mux                   *chi.Mux
-	logger                *slog.Logger
-	capabilities          *services.CapabilityRouter
-	userRepo              UserStore
-	workspaceStore        WorkspaceStore
-	thumbnailProjectStore ThumbnailProjectStore
-	coverLibraryStore     CoverLibraryStore
-	postStore             PostStore
-	storageProvider       StorageProvider
-	mediaStore            MediaStore
+	setupMu                   sync.Mutex
+	mux                       *chi.Mux
+	logger                    *slog.Logger
+	capabilities              *services.CapabilityRouter
+	userRepo                  UserStore
+	workspaceStore            WorkspaceStore
+	thumbnailProjectStore     ThumbnailProjectStore
+	coverLibraryStore         CoverLibraryStore
+	postStore                 PostStore
+	youtubeUnknownUploadStore YouTubeUnknownUploadStore
+	storageProvider           StorageProvider
+	mediaStore                MediaStore
 	// mediaPreviewCache / mediaResolveCache go through the single generic
 	// ttlCache authority (see pkg/api/ttl_cache.go); no per-cache mutex
 	// plumbing lives on the Router anymore. Value types: the zero value is

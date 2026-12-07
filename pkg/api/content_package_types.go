@@ -80,6 +80,19 @@ type contentPackageResponse struct {
 	Publications []*models.ContentPackagePublicationStatus `json:"publications,omitempty"`
 }
 
+type contentPackageCalendarTarget struct {
+	models.ContentPackageTarget
+	ChannelName string `json:"channel_name,omitempty"`
+}
+
+type contentPackageCalendarItem struct {
+	Package      *models.ContentPackage                    `json:"package"`
+	Targets      []contentPackageCalendarTarget            `json:"targets"`
+	Metadata     *models.ContentMetadataRevision           `json:"metadata,omitempty"`
+	Schedule     *models.ContentSchedule                   `json:"schedule"`
+	Publications []*models.ContentPackagePublicationStatus `json:"publications"`
+}
+
 type contentPreviewTarget struct {
 	PlatformAccountID      int64                         `json:"platform_account_id"`
 	ChannelName            string                        `json:"channel_name,omitempty"`

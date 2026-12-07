@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/lib/pq"
+
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
 )
 
@@ -101,42 +103,69 @@ func (r *ContentPackageRepository) ListPublishSnapshots(ctx context.Context, sch
 // post_targets/YouTube publication tables; Content Packages remain the
 // product aggregate and do not grow a parallel execution state machine.
 func (r *ContentPackageRepository) ListPublicationStatuses(ctx context.Context, packageID int64) ([]*models.ContentPackagePublicationStatus, error) {
-	packageIDText := fmt.Sprint(packageID)
+	byPackage, err := r.ListCalendarPublicationStatuses(ctx, []int64{packageID})
+	if err != nil {
+		return nil, err
+	}
+	return byPackage[packageID], nil
+}
+
+// ListCalendarPublicationStatuses projects publication state for a bounded
+// calendar page in one query, grouped by content package ID.
+func (r *ContentPackageRepository) ListCalendarPublicationStatuses(ctx context.Context, packageIDs []int64) (map[int64][]*models.ContentPackagePublicationStatus, error) {
+	result := make(map[int64][]*models.ContentPackagePublicationStatus, len(packageIDs))
+	if len(packageIDs) == 0 {
+		return result, nil
+	}
+	for _, id := range packageIDs {
+		if id <= 0 {
+			return nil, fmt.Errorf("list content package calendar publication statuses: invalid package id %d", id)
+		}
+		result[id] = []*models.ContentPackagePublicationStatus{}
+	}
 	rows, err := r.db.QueryContext(ctx, `
 		WITH package_jobs AS (
-			SELECT DISTINCT ON (metadata->>'content_schedule_id')
-				id, status, post_id, metadata->>'content_schedule_id' AS schedule_id
-			FROM upload_jobs
-			WHERE metadata->>'content_package_id'=$1
-			  AND workspace_id=(SELECT workspace_id FROM content_packages WHERE id=$1::bigint)
-			ORDER BY metadata->>'content_schedule_id', id DESC
+			SELECT DISTINCT ON (p.id, u.metadata->>'content_schedule_id')
+				u.id, u.status, u.post_id, p.id AS package_id,
+				u.metadata->>'content_schedule_id' AS schedule_id
+			FROM upload_jobs u
+			JOIN content_packages p
+			  ON p.id::text=u.metadata->>'content_package_id' AND p.workspace_id=u.workspace_id
+			WHERE p.id=ANY($1::bigint[])
+			ORDER BY p.id, u.metadata->>'content_schedule_id', u.id DESC
 		)
-		SELECT s.content_package_id, s.id, s.target_account_id, s.language, s.title,
+		SELECT s.content_package_id, s.id, s.target_account_id, s.language, s.title, s.privacy_status,
 		       j.id, j.status, p.id, pt.id, pt.status,
-		       y.youtube_video_id, y.thumbnail_status,
+		       y.youtube_video_id, y.thumbnail_status, y.state, y.youtube_upload_status,
+		       y.youtube_processing_status, y.last_error, y.last_error_code, y.attempt_count,
+		       y.last_reconciled_privacy, y.reconciled_at, y.next_attempt_at, y.resume_state,
 		       COALESCE(y.published_at, pt.published_at)
 		FROM publish_snapshots s
-		LEFT JOIN package_jobs j ON j.schedule_id=s.content_schedule_id::text
+		LEFT JOIN package_jobs j ON j.package_id=s.content_package_id AND j.schedule_id=s.content_schedule_id::text
 		LEFT JOIN posts p ON p.upload_job_id=j.id
 		LEFT JOIN post_targets pt ON pt.post_id=p.id AND pt.platform_account_id=s.target_account_id
 		LEFT JOIN youtube_target_publications y ON y.post_target_id=pt.id
-		WHERE s.content_package_id=$1::bigint
-		ORDER BY s.content_schedule_id, s.target_account_id, s.id`, packageIDText)
+		WHERE s.content_package_id=ANY($1::bigint[])
+		ORDER BY s.content_package_id, s.content_schedule_id, s.target_account_id, s.id`, pq.Array(packageIDs))
 	if err != nil {
-		return nil, fmt.Errorf("list content package publication statuses: %w", err)
+		return nil, fmt.Errorf("list content package calendar publication statuses: %w", err)
 	}
 	defer rows.Close()
-	var out []*models.ContentPackagePublicationStatus
 	for rows.Next() {
 		status := &models.ContentPackagePublicationStatus{}
 		var uploadJobID, postID, postTargetID sql.NullInt64
 		var uploadJobStatus, targetStatus sql.NullString
 		var videoID, thumbnailStatus sql.NullString
-		var publishedAt sql.NullTime
-		if err := rows.Scan(&status.ContentPackageID, &status.ContentScheduleID, &status.TargetAccountID, &status.Language, &status.Title,
+		var deliveryState, uploadStatus, processingStatus, youtubeError, youtubeErrorCode sql.NullString
+		var effectivePrivacy, resumeState sql.NullString
+		var youtubeAttemptCount sql.NullInt64
+		var privacyCheckedAt, youtubeRetryAt, publishedAt sql.NullTime
+		if err := rows.Scan(&status.ContentPackageID, &status.ContentScheduleID, &status.TargetAccountID, &status.Language, &status.Title, &status.RequestedPrivacy,
 			&uploadJobID, &uploadJobStatus, &postID, &postTargetID, &targetStatus,
-			&videoID, &thumbnailStatus, &publishedAt); err != nil {
-			return nil, fmt.Errorf("scan content package publication status: %w", err)
+			&videoID, &thumbnailStatus, &deliveryState, &uploadStatus, &processingStatus,
+			&youtubeError, &youtubeErrorCode, &youtubeAttemptCount,
+			&effectivePrivacy, &privacyCheckedAt, &youtubeRetryAt, &resumeState, &publishedAt); err != nil {
+			return nil, fmt.Errorf("scan content package calendar publication status: %w", err)
 		}
 		if uploadJobID.Valid {
 			status.UploadJobID = &uploadJobID.Int64
@@ -159,15 +188,45 @@ func (r *ContentPackageRepository) ListPublicationStatuses(ctx context.Context, 
 		if thumbnailStatus.Valid {
 			status.ThumbnailStatus = &thumbnailStatus.String
 		}
+		if deliveryState.Valid {
+			status.YouTubeDeliveryState = deliveryState.String
+		}
+		if uploadStatus.Valid {
+			status.YouTubeUploadStatus = uploadStatus.String
+		}
+		if processingStatus.Valid {
+			status.YouTubeProcessingStatus = processingStatus.String
+		}
+		if youtubeError.Valid {
+			status.YouTubeLastError = youtubeError.String
+		}
+		if youtubeErrorCode.Valid {
+			status.YouTubeLastErrorCode = youtubeErrorCode.String
+		}
+		if youtubeAttemptCount.Valid {
+			status.YouTubeAttemptCount = int(youtubeAttemptCount.Int64)
+		}
+		if effectivePrivacy.Valid {
+			status.EffectivePrivacy = effectivePrivacy.String
+		}
+		if privacyCheckedAt.Valid {
+			status.PrivacyCheckedAt = &privacyCheckedAt.Time
+		}
+		if youtubeRetryAt.Valid {
+			status.YouTubeRetryAt = &youtubeRetryAt.Time
+		}
+		if resumeState.Valid {
+			status.YouTubeResumeState = resumeState.String
+		}
 		if publishedAt.Valid {
 			status.PublishedAt = &publishedAt.Time
 		}
-		out = append(out, status)
+		result[status.ContentPackageID] = append(result[status.ContentPackageID], status)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list content package publication statuses rows: %w", err)
+		return nil, fmt.Errorf("iterate content package calendar publication statuses: %w", err)
 	}
-	return out, nil
+	return result, nil
 }
 
 // SyncPublicationState projects the existing per-target execution state onto

@@ -355,6 +355,13 @@ func (r *Router) Setup() http.Handler {
 		EditScheduledUpload:  r.handleEditScheduledUpload,
 		CancelUpload:         r.handleCancelUpload,
 	}))
+	if r.postStore != nil {
+		reconcileUploadHandler := http.Handler(http.HandlerFunc(r.handleReconcileUnknownYouTubeUpload))
+		if r.csrfMiddleware != nil {
+			reconcileUploadHandler = r.csrfMiddleware(reconcileUploadHandler)
+		}
+		r.mux.Method(http.MethodPost, "/api/v1/post-targets/{id}/reconcile-upload", r.protected(reconcileUploadHandler.ServeHTTP))
+	}
 	// Content Packages are the editable product aggregate. This bounded
 	// context is mounted only when its store is wired; creating/editing a
 	// package never touches the publishing queue.
@@ -367,6 +374,7 @@ func (r *Router) Setup() http.Handler {
 		}
 		contentRead := func(handler http.Handler) http.Handler { return r.protected(handler.ServeHTTP) }
 		r.mux.Method(http.MethodPost, "/api/v1/content-packages", contentMutation(http.HandlerFunc(r.handleCreateContentPackage)))
+		r.mux.Method(http.MethodGet, "/api/v1/content-packages/calendar", contentRead(http.HandlerFunc(r.handleListContentPackageCalendar)))
 		r.mux.Method(http.MethodGet, "/api/v1/content-packages/{id}", contentRead(http.HandlerFunc(r.handleGetContentPackage)))
 		r.mux.Method(http.MethodPatch, "/api/v1/content-packages/{id}", contentMutation(http.HandlerFunc(r.handlePatchContentPackage)))
 		r.mux.Method(http.MethodPut, "/api/v1/content-packages/{id}/targets", contentMutation(http.HandlerFunc(r.handleContentTargets)))

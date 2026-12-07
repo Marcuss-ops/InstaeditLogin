@@ -125,19 +125,30 @@ type ContentSchedule struct {
 // handoff. It joins the immutable snapshot to the existing upload/post
 // pipeline without introducing a second publication state machine.
 type ContentPackagePublicationStatus struct {
-	ContentPackageID  int64      `json:"content_package_id"`
-	ContentScheduleID int64      `json:"content_schedule_id"`
-	TargetAccountID   int64      `json:"target_account_id"`
-	Language          string     `json:"language"`
-	Title             string     `json:"title"`
-	UploadJobID       *int64     `json:"upload_job_id,omitempty"`
-	UploadJobStatus   string     `json:"upload_job_status,omitempty"`
-	PostID            *int64     `json:"post_id,omitempty"`
-	PostTargetID      *int64     `json:"post_target_id,omitempty"`
-	TargetStatus      string     `json:"target_status,omitempty"`
-	YouTubeVideoID    *string    `json:"youtube_video_id,omitempty"`
-	ThumbnailStatus   *string    `json:"thumbnail_status,omitempty"`
-	PublishedAt       *time.Time `json:"published_at,omitempty"`
+	ContentPackageID        int64      `json:"content_package_id"`
+	ContentScheduleID       int64      `json:"content_schedule_id"`
+	TargetAccountID         int64      `json:"target_account_id"`
+	Language                string     `json:"language"`
+	Title                   string     `json:"title"`
+	UploadJobID             *int64     `json:"upload_job_id,omitempty"`
+	UploadJobStatus         string     `json:"upload_job_status,omitempty"`
+	PostID                  *int64     `json:"post_id,omitempty"`
+	PostTargetID            *int64     `json:"post_target_id,omitempty"`
+	TargetStatus            string     `json:"target_status,omitempty"`
+	YouTubeVideoID          *string    `json:"youtube_video_id,omitempty"`
+	YouTubeDeliveryState    string     `json:"youtube_delivery_state,omitempty"`
+	YouTubeUploadStatus     string     `json:"youtube_upload_status,omitempty"`
+	YouTubeProcessingStatus string     `json:"youtube_processing_status,omitempty"`
+	RequestedPrivacy        string     `json:"requested_privacy,omitempty"`
+	EffectivePrivacy        string     `json:"effective_privacy,omitempty"`
+	PrivacyCheckedAt        *time.Time `json:"privacy_checked_at,omitempty"`
+	ThumbnailStatus         *string    `json:"thumbnail_status,omitempty"`
+	YouTubeLastError        string     `json:"youtube_last_error,omitempty"`
+	YouTubeLastErrorCode    string     `json:"youtube_last_error_code,omitempty"`
+	YouTubeAttemptCount     int        `json:"youtube_attempt_count,omitempty"`
+	YouTubeRetryAt          *time.Time `json:"youtube_retry_at,omitempty"`
+	YouTubeResumeState      string     `json:"youtube_resume_state,omitempty"`
+	PublishedAt             *time.Time `json:"published_at,omitempty"`
 }
 
 type PublishSnapshot struct {

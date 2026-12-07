@@ -143,9 +143,10 @@ func (s YouTubeDeliveryState) IsSideState() bool {
 // column — every resume target below is a legal return destination, and
 // the actual target is read from resume_state at transition time.
 //
-// Terminal states (verified / failed / dead_letter) have EMPTY successor
-// maps here: no worker transition may leave them. Operator-only
-// transitions (dead_letter → retry_wait) live in
+// Terminal states (verified / failed / dead_letter / upload_result_unknown)
+// have EMPTY successor maps here: no worker transition may leave them.
+// Operator-only transitions (dead_letter → retry_wait and
+// upload_result_unknown → youtube_uploaded after remote verification) live in
 // youtubeDeliveryOperatorTransitionMap and are rejected by CanTransitionTo.
 var youtubeDeliveryTransitionMap = map[YouTubeDeliveryState]map[YouTubeDeliveryState]bool{
 	YouTubeDeliveryPreflight: {
@@ -235,6 +236,11 @@ var youtubeDeliveryOperatorTransitionMap = map[YouTubeDeliveryState]map[YouTubeD
 	// Operator retry resets the retry budget and re-enters the flow.
 	YouTubeDeliveryDeadLetter: {
 		YouTubeDeliveryRetryWait: true,
+	},
+	// An operator may reconcile a quarantined upload only after the remote
+	// private video has been verified and its ID can be persisted.
+	YouTubeDeliveryUploadResultUnknown: {
+		YouTubeDeliveryUploaded: true,
 	},
 }
 

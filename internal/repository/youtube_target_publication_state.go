@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
 )
@@ -160,6 +161,72 @@ func (r *YouTubeTargetPublicationRepository) MarkYouTubeUploadedAtomic(ctx conte
 		return fmt.Errorf("youtube target publication MarkYouTubeUploadedAtomic: %w", err)
 	}
 	return r.checkRowsAffected(res, id)
+}
+
+// ReconcileUnknownUpload binds a video ID after an operator has verified
+// the remote upload through YouTube's API. The row can only move from the
+// quarantined unknown state and never returns to the upload queue.
+func (r *YouTubeTargetPublicationRepository) ReconcileUnknownUpload(ctx context.Context, id int64, videoID string) error {
+	videoID = strings.TrimSpace(videoID)
+	if id <= 0 || videoID == "" {
+		return fmt.Errorf("reconcile unknown upload: publication id and video id are required")
+	}
+	if !models.YouTubeDeliveryUploadResultUnknown.CanOperatorTransitionTo(models.YouTubeDeliveryUploaded) {
+		return fmt.Errorf("reconcile unknown upload: operator transition is not permitted by the delivery state machine")
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("reconcile unknown upload begin: %w", err)
+	}
+	defer tx.Rollback()
+	var lockAcquired int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT 1 FROM pg_advisory_xact_lock(8147, hashtext($1))`, videoID,
+	).Scan(&lockAcquired); err != nil {
+		return fmt.Errorf("reconcile unknown upload lock: %w", err)
+	}
+	var alreadyBound bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM youtube_target_publications WHERE youtube_video_id = $1 AND id <> $2)`,
+		videoID, id,
+	).Scan(&alreadyBound); err != nil {
+		return fmt.Errorf("reconcile unknown upload check binding: %w", err)
+	}
+	if alreadyBound {
+		return ErrYouTubeVideoAlreadyBound
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE youtube_target_publications
+		 SET youtube_video_id = $2,
+		     youtube_upload_status = 'youtube_uploaded',
+		     youtube_uploaded_at = COALESCE(youtube_uploaded_at, NOW()),
+		     state = 'youtube_uploaded',
+		     last_error = '',
+		     last_error_code = NULL,
+		     next_attempt_at = NULL,
+		     lease_owner = NULL,
+		     lease_expires_at = NULL,
+		     heartbeat_at = NULL,
+		     last_transition_at = NOW(),
+		     updated_at = NOW()
+		 WHERE id = $1
+		   AND state = 'upload_result_unknown'
+		   AND youtube_video_id IS NULL`, id, videoID,
+	)
+	if err != nil {
+		return fmt.Errorf("reconcile unknown upload update: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("reconcile unknown upload rows affected: %w", err)
+	}
+	if rows != 1 {
+		return ErrYouTubeUploadNotReconcileable
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("reconcile unknown upload commit: %w", err)
+	}
+	return nil
 }
 
 // ClearYouTubeUpload (Blocco #1 followup — Finding #4 orphan-video
