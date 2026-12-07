@@ -47,6 +47,10 @@ type mockPostStore struct {
 	updateCalls      int
 	listPendingCalls int
 	setKeyCalls      int
+	reclaimCalls     int
+	reclaimCount     int64
+	reclaimErr       error
+	callOrder        []string
 
 	// Function fields — each test overrides only what it exercises.
 	listPendingFn  func(before time.Time) ([]models.PostTarget, error)
@@ -104,11 +108,20 @@ func (m *mockPostStore) MarkRateLimitedRetryWithLease(id int64, _ string, nextAt
 func (m *mockPostStore) ListPending(before time.Time) ([]models.PostTarget, error) {
 	m.mu.Lock()
 	m.listPendingCalls++
+	m.callOrder = append(m.callOrder, "list_pending")
 	m.mu.Unlock()
 	if m.listPendingFn == nil {
 		return nil, nil
 	}
 	return m.listPendingFn(before)
+}
+
+func (m *mockPostStore) ReclaimExpiredLeases(_ string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reclaimCalls++
+	m.callOrder = append(m.callOrder, "reclaim")
+	return m.reclaimCount, m.reclaimErr
 }
 
 func (m *mockPostStore) FindByID(id int64) (*models.Post, error) {

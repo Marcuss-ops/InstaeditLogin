@@ -217,6 +217,18 @@ const qSelectExpiredLeaseTargets = `SELECT id, post_id FROM post_targets
    AND lease_owner_id IS NOT NULL
    AND lease_owner_id <> $1
    AND status IN ('publishing', 'queued')
+   AND (
+     NOT EXISTS (
+       SELECT 1 FROM platform_accounts pa
+       WHERE pa.id = post_targets.platform_account_id
+         AND pa.platform = 'youtube'
+     )
+     OR EXISTS (
+       SELECT 1 FROM youtube_target_publications ytp
+       WHERE ytp.post_target_id = post_targets.id
+         AND NULLIF(BTRIM(ytp.youtube_video_id), '') IS NOT NULL
+     )
+   )
  ORDER BY id ASC
  FOR UPDATE SKIP LOCKED`
 
@@ -229,7 +241,19 @@ const qReclaimExpiredLeaseByID = `UPDATE post_targets
  WHERE id = $1
    AND lease_owner_id IS NOT NULL
    AND lease_owner_id <> $2
-   AND status IN ('publishing', 'queued')`
+   AND status IN ('publishing', 'queued')
+   AND (
+     NOT EXISTS (
+       SELECT 1 FROM platform_accounts pa
+       WHERE pa.id = post_targets.platform_account_id
+         AND pa.platform = 'youtube'
+     )
+     OR EXISTS (
+       SELECT 1 FROM youtube_target_publications ytp
+       WHERE ytp.post_target_id = post_targets.id
+         AND NULLIF(BTRIM(ytp.youtube_video_id), '') IS NOT NULL
+     )
+   )`
 
 const qUpdatePostAggregateStatus = `UPDATE posts SET status = $1 WHERE id = $2`
 

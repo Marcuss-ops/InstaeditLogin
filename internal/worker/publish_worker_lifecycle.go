@@ -45,10 +45,21 @@ func (w *PublishWorker) Run(ctx context.Context) error {
 	}
 }
 
-// runOnce executes one tick and logs the result. The Reconciler is
-// no longer called from runOnce — Taglio 5.x split it into its own
-// goroutine (ReconcileWorker.Run, reconcile_worker.go).
+// runOnce reclaims expired publish leases before ticking, then logs the
+// result. The async provider reconciler remains in its own goroutine.
 func (w *PublishWorker) runOnce(ctx context.Context) {
+	if reclaimer, ok := w.postRepo.(interface {
+		ReclaimExpiredLeases(ownerID string) (int64, error)
+	}); ok {
+		reclaimed, err := reclaimer.ReclaimExpiredLeases(w.workerID)
+		if err != nil {
+			w.logger.Warn("publish worker: reclaim expired leases failed", "error", err)
+			return
+		}
+		if reclaimed > 0 {
+			w.logger.Info("publish worker: reclaimed expired leases", "count", reclaimed)
+		}
+	}
 	if processed, ok, ko, err := w.tick(ctx); err != nil {
 		w.logger.Warn("publish worker tick failed", "error", err)
 	} else if processed > 0 {

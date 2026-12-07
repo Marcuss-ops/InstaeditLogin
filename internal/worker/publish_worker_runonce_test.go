@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -10,20 +12,20 @@ import (
 )
 
 // ------------------------------------------------------------------
-// runOnce test — Taglio 5.x: runOnce calls tick() ONLY. Reconcile is
-// its own goroutine now (ReconcileWorker.Run).
+// runOnce recovers expired publish leases and runs tick(). Async
+// provider reconciliation remains in its own goroutine.
 // ------------------------------------------------------------------
 
-// TestRunOnce_TickOnly asserts the new runOnce() body: it should
-// call tick() — and ONLY tick(). The reconciler is no longer
-// invoked from this goroutine.
+// TestRunOnce_ReclaimsExpiredLeasesThenTicks asserts expired publisher
+// leases are recovered before pending targets are listed. The async
+// provider reconciler is not invoked from this goroutine.
 //
 // Positive assertion:
 //   - ListPending called once
 //   - Reconciler methods (CheckPublishStatus, Reconcile) NEVER
 //     reached from runOnce on the driver goroutine — the claim
 //     was taken on a sync platform so no async-publish side.
-func TestRunOnce_TickOnly(t *testing.T) {
+func TestRunOnce_ReclaimsExpiredLeasesThenTicks(t *testing.T) {
 	posts := &mockPostStore{
 		listPendingFn: func(before time.Time) ([]models.PostTarget, error) {
 			return []models.PostTarget{
@@ -61,6 +63,12 @@ func TestRunOnce_TickOnly(t *testing.T) {
 	if posts.listPendingCalls != 1 {
 		t.Errorf("ListPending calls: want 1 (tick ran), got %d", posts.listPendingCalls)
 	}
+	if posts.reclaimCalls != 1 {
+		t.Errorf("ReclaimExpiredLeases calls: want 1 before tick, got %d", posts.reclaimCalls)
+	}
+	if len(posts.callOrder) < 2 || posts.callOrder[0] != "reclaim" || posts.callOrder[1] != "list_pending" {
+		t.Errorf("publisher lifecycle call order = %v, want [reclaim list_pending ...]", posts.callOrder)
+	}
 	if svc.publishCalls != 1 {
 		t.Errorf("Publish calls: want 1 (sync path), got %d", svc.publishCalls)
 	}
@@ -74,6 +82,20 @@ func TestRunOnce_TickOnly(t *testing.T) {
 	// mockAsyncProvider would never be wired here (the test uses
 	// mockProvider for sync). For the async-platform negative
 	// assertion, run an async-platform variant below.
+}
+
+func TestRunOnceSkipsPublishTickWhenLeaseRecoveryFails(t *testing.T) {
+	posts := &mockPostStore{reclaimErr: errors.New("database unavailable")}
+	w := &PublishWorker{postRepo: posts, workerID: "worker-test", logger: slog.Default()}
+
+	w.runOnce(context.Background())
+
+	if posts.reclaimCalls != 1 {
+		t.Fatalf("ReclaimExpiredLeases calls = %d, want 1", posts.reclaimCalls)
+	}
+	if posts.listPendingCalls != 0 {
+		t.Fatalf("ListPending calls = %d, want 0 after lease recovery error", posts.listPendingCalls)
+	}
 }
 
 // TestRunOnce_TickOnly_AsyncPlatform_NoReconcile asserts the new
