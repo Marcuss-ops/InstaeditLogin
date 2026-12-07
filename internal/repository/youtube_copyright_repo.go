@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
@@ -25,8 +26,20 @@ func (r *YouTubeTargetPublicationRepository) ListPendingCopyrightChecks(ctx cont
 		SELECT id, platform_account_id, youtube_video_id
 		FROM youtube_target_publications
 		WHERE youtube_video_id IS NOT NULL
-		  AND (copyright_checked_at IS NULL OR copyright_checked_at < $1)
-		  AND copyright_status IN ('pending', 'processing', 'error', 'unknown')
+		  AND (
+		    ((copyright_checked_at IS NULL OR copyright_checked_at < $1)
+		      AND copyright_status IN ('pending', 'processing', 'error', 'unknown'))
+		    OR EXISTS (
+		      SELECT 1
+		      FROM external_deliveries ed
+		      JOIN post_targets pt ON pt.id = youtube_target_publications.post_target_id
+		      WHERE ed.upload_job_id = youtube_target_publications.upload_job_id
+		        AND ed.status IN ('downloading', 'retry_wait', 'publishing')
+		        AND (ed.platform_privacy_status IS NULL
+		          OR ed.platform_media_id IS NULL
+		          OR (pt.status = 'published' AND ed.status <> 'published'))
+		    )
+		  )
 		ORDER BY copyright_checked_at NULLS FIRST, id ASC
 		LIMIT $2`, before, limit)
 	if err != nil {
@@ -60,7 +73,12 @@ func (r *YouTubeTargetPublicationRepository) MarkCopyrightChecked(ctx context.Co
 	if allowedRegions == nil {
 		allowedRegions = []string{}
 	}
-	res, err := r.db.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("mark youtube copyright checked begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `
 		UPDATE youtube_target_publications
 		SET copyright_status=$2, copyright_message=$3,
 		    copyright_rejection_reason=NULLIF($4, ''), copyright_failure_reason=NULLIF($5, ''),
@@ -75,6 +93,61 @@ func (r *YouTubeTargetPublicationRepository) MarkCopyrightChecked(ctx context.Co
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrYouTubeTargetPublicationNotFound
+	}
+	privacy := strings.ToLower(strings.TrimSpace(result.PrivacyStatus))
+	if privacy == "private" || privacy == "unlisted" || privacy == "public" {
+		_, err = tx.ExecContext(ctx, `
+			UPDATE external_deliveries ed
+			SET platform_media_id = COALESCE(ed.platform_media_id, y.youtube_video_id),
+			    platform_url = COALESCE(NULLIF(ed.platform_url, ''), 'https://www.youtube.com/watch?v=' || y.youtube_video_id),
+			    platform_privacy_status = $2,
+			    platform_privacy_checked_at = NOW(),
+			    status = CASE
+			      WHEN pt.status = 'published' AND y.published_at IS NOT NULL
+			       AND y.desired_privacy = $2 AND $3 = 'clear' AND $4 = 'succeeded'
+			        THEN 'published'
+			      WHEN ed.status = 'downloading' AND pt.status = 'queued' THEN 'queued'
+			      WHEN ed.status = 'downloading' AND pt.status = 'publishing' THEN 'publishing'
+			      WHEN ed.status = 'downloading' THEN 'retry_wait'
+			      ELSE ed.status
+			    END,
+			    next_attempt_at = CASE
+			      WHEN ed.status = 'downloading' AND pt.status IN ('queued', 'retrying') THEN NOW()
+			      ELSE ed.next_attempt_at
+			    END,
+			    completed_at = CASE
+			      WHEN pt.status = 'published' AND y.published_at IS NOT NULL
+			       AND y.desired_privacy = $2 AND $3 = 'clear' AND $4 = 'succeeded'
+			        THEN COALESCE(ed.completed_at, NOW())
+			      ELSE ed.completed_at
+			    END,
+			    last_error_code = CASE
+			      WHEN pt.status = 'published' AND y.published_at IS NOT NULL
+			       AND y.desired_privacy = $2 AND $3 = 'clear' AND $4 = 'succeeded'
+			        THEN NULL
+			      ELSE ed.last_error_code
+			    END,
+			    last_error_message = CASE
+			      WHEN pt.status = 'published' AND y.published_at IS NOT NULL
+			       AND y.desired_privacy = $2 AND $3 = 'clear' AND $4 = 'succeeded'
+			        THEN NULL
+			      ELSE ed.last_error_message
+			    END,
+			    updated_at = NOW()
+			FROM youtube_target_publications y
+			JOIN post_targets pt ON pt.id = y.post_target_id
+			WHERE y.id = $1
+			  AND ed.upload_job_id = y.upload_job_id
+			  AND y.youtube_video_id IS NOT NULL AND y.youtube_video_id <> ''
+			  AND ed.status IN ('downloading', 'retry_wait', 'publishing')
+			  AND (ed.platform_media_id IS NULL OR ed.platform_media_id = y.youtube_video_id)`,
+			id, privacy, string(result.Status), result.ProcessingStatus)
+		if err != nil {
+			return fmt.Errorf("reconcile verified youtube delivery: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("mark youtube copyright checked commit: %w", err)
 	}
 	return nil
 }

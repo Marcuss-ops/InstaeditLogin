@@ -93,6 +93,7 @@ func (w *YouTubeCopyrightWorker) checkOne(ctx context.Context, item models.YouTu
 	}
 	return w.store.MarkCopyrightChecked(ctx, item.ID, models.YouTubeCopyrightResult{
 		Status: models.YouTubeCopyrightStatus(check.Status), Message: check.Message,
+		PrivacyStatus:    check.PrivacyStatus,
 		ProcessingStatus: check.ProcessingStatus, RejectionReason: check.RejectionReason,
 		FailureReason: check.FailureReason, LicensedContent: check.LicensedContent,
 		BlockedRegions: check.BlockedRegions, AllowedRegions: check.AllowedRegions,

@@ -15,7 +15,7 @@ func TestCheckCopyrightRequiresCompletedProcessingForClear(t *testing.T) {
 	}{
 		{"missing processing evidence", `{"id":"video-1","status":{},"contentDetails":{}}`, "unknown"},
 		{"still processing", `{"id":"video-1","status":{},"processingDetails":{"processingStatus":"processing"},"contentDetails":{}}`, "processing"},
-		{"completed and unrestricted", `{"id":"video-1","status":{},"processingDetails":{"processingStatus":"succeeded"},"contentDetails":{}}`, "clear"},
+		{"completed and unrestricted", `{"id":"video-1","status":{"privacyStatus":"private"},"processingDetails":{"processingStatus":"succeeded"},"contentDetails":{}}`, "clear"},
 		{"copyright claim", `{"id":"video-1","status":{"rejectionReason":"claim"},"processingDetails":{"processingStatus":"succeeded"},"contentDetails":{}}`, "claim"},
 		{"regional restriction", `{"id":"video-1","status":{},"processingDetails":{"processingStatus":"succeeded"},"contentDetails":{"regionRestriction":{"blocked":["US"]}}}`, "blocked"},
 		{"processing failure", `{"id":"video-1","status":{"failureReason":"processingFailed"},"processingDetails":{"processingStatus":"failed"},"contentDetails":{}}`, "error"},
@@ -36,6 +36,9 @@ func TestCheckCopyrightRequiresCompletedProcessingForClear(t *testing.T) {
 			}
 			if check.Status != tc.want {
 				t.Fatalf("status = %q, want %q", check.Status, tc.want)
+			}
+			if tc.name == "completed and unrestricted" && check.PrivacyStatus != "private" {
+				t.Fatalf("privacy_status = %q, want private", check.PrivacyStatus)
 			}
 		})
 	}

@@ -23,6 +23,7 @@ type YouTubeCopyrightCandidate struct {
 type YouTubeCopyrightResult struct {
 	Status           YouTubeCopyrightStatus
 	Message          string
+	PrivacyStatus    string
 	ProcessingStatus string
 	RejectionReason  string
 	FailureReason    string

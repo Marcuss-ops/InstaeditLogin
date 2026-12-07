@@ -17,6 +17,7 @@ type YouTubeCopyrightChecker interface {
 type YouTubeCopyrightCheck struct {
 	Status           string   `json:"status"`
 	Message          string   `json:"message"`
+	PrivacyStatus    string   `json:"privacy_status,omitempty"`
 	ProcessingStatus string   `json:"processing_status,omitempty"`
 	RejectionReason  string   `json:"rejection_reason,omitempty"`
 	FailureReason    string   `json:"failure_reason,omitempty"`
@@ -34,6 +35,7 @@ func (s *YouTubeOAuthService) CheckCopyright(ctx context.Context, accessToken, v
 	check := &YouTubeCopyrightCheck{
 		Status:          "unknown",
 		Message:         "Evidenza YouTube insufficiente per confermare lo stato copyright.",
+		PrivacyStatus:   video.Status.PrivacyStatus,
 		RejectionReason: video.Status.RejectionReason,
 		FailureReason:   video.Status.FailureReason,
 		LicensedContent: video.ContentDetails.LicensedContent,
