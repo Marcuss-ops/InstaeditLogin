@@ -189,9 +189,13 @@ func (m *mockProvider) GetLoginURL(state string) string {
 func (m *mockProvider) GetYouTubeVideo(ctx context.Context, _ string, videoID string) (*models.YouTubeVideoDetails, error) {
 	m.mu.Lock()
 	m.getYouTubeVideoCalls++
+	privacy := m.capturedUpdatePrivacyStatus
 	m.mu.Unlock()
 	if m.getYouTubeVideoFn == nil {
-		return &models.YouTubeVideoDetails{ID: videoID, Privacy: "public"}, nil
+		if privacy == "" {
+			privacy = "public"
+		}
+		return &models.YouTubeVideoDetails{ID: videoID, Privacy: privacy}, nil
 	}
 	return m.getYouTubeVideoFn(ctx, "ignored", videoID)
 }

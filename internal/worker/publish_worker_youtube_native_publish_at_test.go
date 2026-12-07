@@ -232,6 +232,7 @@ func TestPublishTarget_YouTube_NativePublishAt_StillPrivate_PastGrace_Recovery(t
 		},
 	}
 	recoveryCalls := 0
+	videoReads := 0
 	svc := &mockProvider{
 		baseMockProvider: baseMockProvider{platform: "youtube"},
 		validateChannelBindingFn: func(ctx context.Context, accessToken, expectedChannelID string) error {
@@ -248,7 +249,11 @@ func TestPublishTarget_YouTube_NativePublishAt_StillPrivate_PastGrace_Recovery(t
 			return nil
 		},
 		getYouTubeVideoFn: func(ctx context.Context, accessToken, videoID string) (*models.YouTubeVideoDetails, error) {
-			return &models.YouTubeVideoDetails{ID: videoID, Privacy: "private"}, nil
+			videoReads++
+			if videoReads == 1 {
+				return &models.YouTubeVideoDetails{ID: videoID, Privacy: "private"}, nil
+			}
+			return &models.YouTubeVideoDetails{ID: videoID, Privacy: "public"}, nil
 		},
 	}
 	vault := &mockCredentialVault{

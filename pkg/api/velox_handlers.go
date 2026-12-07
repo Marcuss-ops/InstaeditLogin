@@ -177,7 +177,7 @@ func (m *VeloxModule) resolveDeliveryTarget(ctx context.Context, delivery *model
 
 // mapExternalDeliveryStatusToPublishStatus translates the
 // 11-value ExternalDeliveryStatus enum into the spec §8's
-// publish_status enum (waiting_thumbnail | ready_to_publish |
+// publish_status enum (processing | ready_to_publish |
 // scheduled | published | failed | blocked | retry_wait).
 //
 // Mapping rules:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/credentials"
@@ -331,8 +332,35 @@ func (w *UploadWorker) processYouTubeDelivery(
 	if w.ytPubStore == nil {
 		return nil
 	}
+	if store, ok := w.deliveryVerifier.(ExternalDeliveryPublicationStore); ok && delivery.UploadJobID > 0 {
+		externalDelivery, lookupErr := store.GetByUploadJobID(ctx, delivery.UploadJobID)
+		if lookupErr != nil {
+			return fmt.Errorf("lookup Velox publication checkpoint for upload_job=%d: %w", delivery.UploadJobID, lookupErr)
+		}
+		if externalDelivery != nil && externalDelivery.PlatformMediaID != nil && strings.TrimSpace(*externalDelivery.PlatformMediaID) != "" {
+			mediaID := strings.TrimSpace(*externalDelivery.PlatformMediaID)
+			marked := false
+			if delivery.YouTubeUploadStatus != "youtube_uploaded" || delivery.YouTubeVideoID == nil || *delivery.YouTubeVideoID != mediaID {
+				if err := w.ytPubStore.MarkDeliveryUploaded(ctx, delivery.ID, workerID, mediaID); err != nil {
+					return fmt.Errorf("restore YouTube delivery checkpoint from Velox ledger (delivery=%d): %w", delivery.ID, err)
+				}
+				marked = true
+			}
+			if !marked {
+				if err := w.ytPubStore.ReleaseDeliveryLease(ctx, delivery.ID, workerID); err != nil {
+					return fmt.Errorf("release checkpointed YouTube delivery lease (delivery=%d): %w", delivery.ID, err)
+				}
+			}
+			return nil
+		}
+	}
 	// Idempotent skip: a previous claim uploaded this row.
 	if delivery.YouTubeUploadStatus == "youtube_uploaded" {
+		if store, ok := w.deliveryVerifier.(ExternalDeliveryPublicationStore); ok && delivery.YouTubeVideoID != nil {
+			if err := store.StampPlatformMediaByUploadJobID(ctx, delivery.UploadJobID, *delivery.YouTubeVideoID, "https://www.youtube.com/watch?v="+*delivery.YouTubeVideoID); err != nil {
+				return fmt.Errorf("repair Velox publication checkpoint for delivery=%d: %w", delivery.ID, err)
+			}
+		}
 		if err := w.ytPubStore.ReleaseDeliveryLease(ctx, delivery.ID, workerID); err != nil {
 			return fmt.Errorf("release lease on already-uploaded delivery %d: %w", delivery.ID, err)
 		}
@@ -598,6 +626,11 @@ func (w *UploadWorker) uploadVideoAsPrivateForDelivery(
 	}
 	if videoID == "" {
 		return fmt.Errorf("UploadVideoAsPrivate delivery=%d target=%d returned empty videoID", delivery.ID, target.ID)
+	}
+	if store, ok := w.deliveryVerifier.(ExternalDeliveryPublicationStore); ok {
+		if err := store.StampPlatformMediaByUploadJobID(ctx, delivery.UploadJobID, videoID, "https://www.youtube.com/watch?v="+videoID); err != nil {
+			return fmt.Errorf("persist Velox platform media checkpoint delivery=%d video=%s: %w", delivery.ID, videoID, err)
+		}
 	}
 
 	// Transition the delivery row: state='youtube_uploaded' +

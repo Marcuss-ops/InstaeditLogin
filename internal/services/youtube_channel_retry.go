@@ -12,6 +12,7 @@ import (
 type YouTubeAPIError struct {
 	StatusCode int
 	Category   string
+	Reason     string
 	Message    string
 }
 

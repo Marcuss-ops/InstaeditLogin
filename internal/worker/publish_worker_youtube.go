@@ -128,6 +128,9 @@ func (w *PublishWorker) publishYouTubePhase2(ctx context.Context, target *models
 					// (which would surface as a vet `no new variables
 					// on left side of :=` error).
 					effectivePrivacy, effectivePublishAt := services.CoercePrivacyForUpdate(payload.PrivacyLevel, post.PublishAt, time.Now())
+					if err := w.markExternalDeliveryPublishing(ctx, post, *ytPub.YouTubeVideoID); err != nil {
+						return false, fmt.Errorf("persist Velox publishing state: %w", err)
+					}
 					if err := updater.UpdateVideoPrivacy(
 						ctx,
 						oauthToken.AccessToken,
@@ -167,10 +170,30 @@ func (w *PublishWorker) publishYouTubePhase2(ctx context.Context, target *models
 									"error", clearErr,
 								)
 							}
+							w.clearExternalDeliveryMedia(ctx, post, *ytPub.YouTubeVideoID)
 						} else {
+							w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_UPDATE_FAILED", safeYouTubeRetryMessage(err))
 							return false, w.markFailed(target, "UpdateVideoPrivacy: "+err.Error())
 						}
 					} else {
+						checker, checkerOK := raw.(YouTubeVideoStatusChecker)
+						if !checkerOK {
+							w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_VERIFY_UNAVAILABLE", "YouTube visibility could not be verified; saved video retained for retry")
+							return false, w.markFailed(target, "YouTube provider missing video-status-check capability after privacy update")
+						}
+						details, readErr := checker.GetYouTubeVideo(ctx, oauthToken.AccessToken, *ytPub.YouTubeVideoID)
+						if readErr != nil {
+							w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_VERIFY_FAILED", "YouTube visibility read-back failed; saved video retained for retry")
+							return false, w.markFailed(target, "verify YouTube privacy after update: "+readErr.Error())
+						}
+						if details == nil || !strings.EqualFold(strings.TrimSpace(details.Privacy), effectivePrivacy) {
+							actual := "<missing>"
+							if details != nil && strings.TrimSpace(details.Privacy) != "" {
+								actual = strings.TrimSpace(details.Privacy)
+							}
+							w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_MISMATCH", "YouTube visibility did not match the requested privacy; saved video retained for retry")
+							return false, w.markFailed(target, fmt.Sprintf("YouTube privacy verification mismatch: requested=%s actual=%s", effectivePrivacy, actual))
+						}
 						// Privacy transition succeeded — stamp the terminal
 						// published state via the shared helper (also used by
 						// the native-publishAt fast path above).
@@ -236,6 +259,15 @@ func (w *PublishWorker) markYouTubeTargetPublished(
 			"yt_pub_id", ytPub.ID, "target_id", target.ID, "error", err,
 		)
 	}
+	if post.UploadJobID != nil && *post.UploadJobID > 0 && w.externalDeliveryFinalizer != nil && ytPub.YouTubeVideoID != nil {
+		videoID := strings.TrimSpace(*ytPub.YouTubeVideoID)
+		if videoID != "" {
+			videoURL := "https://www.youtube.com/watch?v=" + videoID
+			if err := w.externalDeliveryFinalizer.MarkPublishedByUploadJobID(ctx, *post.UploadJobID, post.ID, videoID, videoURL); err != nil {
+				return false, fmt.Errorf("settle Velox external delivery for upload_job=%d: %w", *post.UploadJobID, err)
+			}
+		}
+	}
 
 	// (2) Full target stamp shape (mirrors publish_worker.go SYNC block).
 	now := time.Now()
@@ -284,13 +316,13 @@ func (w *PublishWorker) markYouTubeTargetPublished(
 //   - still private PAST the      → RECOVERY: force public via
 //     grace window                  → videos.update (one ~50-unit call;
 //     the exception path, not the clock).
-//   - videos.list 404 (orphan)    → ClearYouTubeUpload + fall through to
+//   - videos.list 404 (orphan)    → clear the saved media checkpoint and
+//     fall through to
 //     (user deleted / takedown)     a fresh publisher.Publish (re-upload).
 //
 // Transient videos.list errors roll the claim back to queued so the
-// next tick retries the verification. When the provider does not
-// implement YouTubeVideoStatusChecker (older fixtures), the legacy
-// blind-stamp behaviour is preserved with a warn log.
+// next tick retries the verification. Missing status-check capability
+// fails closed; publication is never marked complete without read-back.
 func (w *PublishWorker) settleNativePublish(
 	ctx context.Context,
 	target *models.PostTarget,
@@ -304,13 +336,11 @@ func (w *PublishWorker) settleNativePublish(
 	raw, hasRaw := w.router.Get(account.Platform)
 	checker, checkerOK := raw.(YouTubeVideoStatusChecker)
 	if !hasRaw || !checkerOK {
-		// No status-check capability wired (older fixtures / a future
-		// non-YouTube provider registered under the youtube name):
-		// preserve the pre-verification blind stamp with a warn — the
-		// worker shouldn't block a delivery on a missing read capability.
-		w.logger.Warn("publish worker: YouTube provider missing video-status-check capability; stamping native-publish target without verification",
-			"target_id", target.ID, "yt_pub_id", ytPub.ID, "video_id", videoID)
-		return w.markYouTubeTargetPublished(ctx, target, account, ytPub, post)
+		w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_VERIFY_UNAVAILABLE", "YouTube visibility could not be verified; saved video retained for retry")
+		return false, w.markFailed(target, "YouTube provider missing video-status-check capability for native publish verification")
+	}
+	if err := w.markExternalDeliveryPublishing(ctx, post, videoID); err != nil {
+		return false, fmt.Errorf("persist Velox native publishing state: %w", err)
 	}
 
 	details, err := checker.GetYouTubeVideo(ctx, oauthToken.AccessToken, videoID)
@@ -326,8 +356,10 @@ func (w *PublishWorker) settleNativePublish(
 				w.logger.Warn("publish worker: yt-pub ClearYouTubeUpload failed (non-fatal; fresh publisher.Publish will overwrite on success)",
 					"yt_pub_id", ytPub.ID, "target_id", target.ID, "error", clearErr)
 			}
+			w.clearExternalDeliveryMedia(ctx, post, videoID)
 			return false, nil
 		}
+		w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_VERIFY_FAILED", "YouTube visibility read-back failed; saved video retained for retry")
 		// Transient (5xx, network, decode): roll the claim back to queued
 		// so the next tick re-verifies; count the attempt as failed.
 		target.Status = models.PostStatusQueued
@@ -364,6 +396,7 @@ func (w *PublishWorker) settleNativePublish(
 	// the general bucket; this is the exception path, not the clock).
 	updater, updaterOK := raw.(services.YouTubePrivacyUpdater)
 	if !updaterOK {
+		w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_UPDATE_UNAVAILABLE", "YouTube visibility update capability is unavailable; saved video retained for retry")
 		return false, w.markFailed(target, fmt.Sprintf(
 			"native publish recovery: YouTube provider missing YouTubePrivacyUpdater (video %s still %s past grace window)",
 			videoID, details.Privacy))
@@ -379,9 +412,24 @@ func (w *PublishWorker) settleNativePublish(
 				w.logger.Warn("publish worker: yt-pub ClearYouTubeUpload failed (non-fatal; fresh publisher.Publish will overwrite on success)",
 					"yt_pub_id", ytPub.ID, "target_id", target.ID, "error", clearErr)
 			}
+			w.clearExternalDeliveryMedia(ctx, post, videoID)
 			return false, nil
 		}
+		w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_UPDATE_FAILED", safeYouTubeRetryMessage(err))
 		return false, w.markFailed(target, "native publish recovery videos.update: "+err.Error())
+	}
+	verified, verifyErr := checker.GetYouTubeVideo(ctx, oauthToken.AccessToken, videoID)
+	if verifyErr != nil {
+		w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_VERIFY_FAILED", "YouTube visibility read-back failed; saved video retained for retry")
+		return false, w.markFailed(target, "verify native publish privacy after update: "+verifyErr.Error())
+	}
+	if verified == nil || !strings.EqualFold(strings.TrimSpace(verified.Privacy), "public") {
+		actual := "<missing>"
+		if verified != nil && strings.TrimSpace(verified.Privacy) != "" {
+			actual = strings.TrimSpace(verified.Privacy)
+		}
+		w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_MISMATCH", "YouTube visibility did not become public; saved video retained for retry")
+		return false, w.markFailed(target, "native publish privacy verification mismatch: requested=public actual="+actual)
 	}
 	return w.markYouTubeTargetPublished(ctx, target, account, ytPub, post)
 }
@@ -430,6 +478,15 @@ type YouTubeTargetPublicationLookup interface {
 	ClearYouTubeUpload(ctx context.Context, id int64) error
 }
 
+// ExternalDeliveryPublicationFinalizer settles the upstream delivery journal
+// after the publish worker verifies the platform's effective privacy.
+type ExternalDeliveryPublicationFinalizer interface {
+	MarkPublishedByUploadJobID(ctx context.Context, uploadJobID, postID int64, mediaID, mediaURL string) error
+	MarkPublishingByUploadJobID(ctx context.Context, uploadJobID int64, mediaID, mediaURL string) error
+	MarkRetryWaitByUploadJobID(ctx context.Context, uploadJobID int64, code, message string) error
+	ClearPlatformMediaByUploadJobID(ctx context.Context, uploadJobID int64, expectedMediaID string) error
+}
+
 // SetYouTubeTargetPublicationStore assigns the YouTube target
 // publication store used by the publish worker's Phase-2 bypass
 // block. Pass nil to disable the bypass (worker falls through to
@@ -441,6 +498,54 @@ type YouTubeTargetPublicationLookup interface {
 // NewPublishWorker.
 func (w *PublishWorker) SetYouTubeTargetPublicationStore(s YouTubeTargetPublicationLookup) {
 	w.ytPubLookup = s
+}
+
+// SetExternalDeliveryPublicationFinalizer wires the durable Velox delivery
+// completion write. Nil is retained for non-Velox and test-only callers.
+func (w *PublishWorker) SetExternalDeliveryPublicationFinalizer(s ExternalDeliveryPublicationFinalizer) {
+	w.externalDeliveryFinalizer = s
+}
+
+func (w *PublishWorker) markExternalDeliveryRetry(ctx context.Context, post *models.Post, code, message string) {
+	if post == nil || post.UploadJobID == nil || *post.UploadJobID <= 0 || w.externalDeliveryFinalizer == nil {
+		return
+	}
+	if err := w.externalDeliveryFinalizer.MarkRetryWaitByUploadJobID(ctx, *post.UploadJobID, code, message); err != nil {
+		w.logger.Error("publish worker: failed to persist Velox retry state", "upload_job_id", *post.UploadJobID, "error", err)
+	}
+}
+
+func (w *PublishWorker) markExternalDeliveryPublishing(ctx context.Context, post *models.Post, mediaID string) error {
+	if post == nil || post.UploadJobID == nil || *post.UploadJobID <= 0 || w.externalDeliveryFinalizer == nil {
+		return nil
+	}
+	mediaID = strings.TrimSpace(mediaID)
+	if mediaID == "" {
+		return errors.New("publish worker: empty media id for Velox publishing checkpoint")
+	}
+	return w.externalDeliveryFinalizer.MarkPublishingByUploadJobID(ctx, *post.UploadJobID, mediaID, "https://www.youtube.com/watch?v="+mediaID)
+}
+
+func (w *PublishWorker) clearExternalDeliveryMedia(ctx context.Context, post *models.Post, mediaID string) {
+	if post == nil || post.UploadJobID == nil || *post.UploadJobID <= 0 || w.externalDeliveryFinalizer == nil {
+		return
+	}
+	if err := w.externalDeliveryFinalizer.ClearPlatformMediaByUploadJobID(ctx, *post.UploadJobID, mediaID); err != nil {
+		w.logger.Error("publish worker: failed to clear missing Velox media checkpoint", "upload_job_id", *post.UploadJobID, "error", err)
+	}
+}
+
+func safeYouTubeRetryMessage(err error) string {
+	var apiErr *services.YouTubeAPIError
+	if errors.As(err, &apiErr) {
+		if apiErr.Reason != "" {
+			return fmt.Sprintf("YouTube update failed (HTTP %d, reason=%s); saved video retained for retry", apiErr.StatusCode, apiErr.Reason)
+		}
+		if apiErr.StatusCode > 0 {
+			return fmt.Sprintf("YouTube update failed (HTTP %d); saved video retained for retry", apiErr.StatusCode)
+		}
+	}
+	return "YouTube metadata/privacy update failed; saved video retained for retry"
 }
 
 // SetContentPackageStateSynchronizer wires the projection that keeps the

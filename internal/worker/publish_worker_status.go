@@ -102,6 +102,7 @@ func (w *PublishWorker) publishTarget(ctx context.Context, target *models.PostTa
 	// terminal 'failed'. Either way we never publish the wrong language.
 	localizedPost, translated, err := w.localizeForChannel(ctx, target, account, post)
 	if err != nil {
+		w.markExternalDeliveryRetry(ctx, post, "METADATA_TRANSLATION_FAILED", "channel metadata translation failed; saved video retained private for retry")
 		return w.markFailed(target, err.Error())
 	}
 	if translated {

@@ -145,6 +145,7 @@ func TestExternalDeliveryStatus_CanTransitionTo(t *testing.T) {
 		// === Resume paths from retry_wait ===
 		{ExternalDeliveryStatusRetryWait, ExternalDeliveryStatusDownloading, true},
 		{ExternalDeliveryStatusRetryWait, ExternalDeliveryStatusQueued, true},
+		{ExternalDeliveryStatusRetryWait, ExternalDeliveryStatusPublishing, true},
 		{ExternalDeliveryStatusRetryWait, ExternalDeliveryStatusDeadLetter, true},
 
 		// === Resume after admin reauth ===
@@ -218,7 +219,7 @@ func TestExternalDeliveryStatus_LegalTransitions(t *testing.T) {
 			ExternalDeliveryStatusBlockedAuth, ExternalDeliveryStatusFailed,
 		},
 		ExternalDeliveryStatusRetryWait: {
-			ExternalDeliveryStatusDownloading, ExternalDeliveryStatusQueued,
+			ExternalDeliveryStatusDownloading, ExternalDeliveryStatusQueued, ExternalDeliveryStatusPublishing,
 			ExternalDeliveryStatusBlockedAuth, ExternalDeliveryStatusFailed,
 			ExternalDeliveryStatusDeadLetter,
 		},

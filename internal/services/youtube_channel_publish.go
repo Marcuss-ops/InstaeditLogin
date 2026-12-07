@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -124,12 +125,16 @@ func (s *YouTubeOAuthService) updateVideoWithExtendedSnippet(ctx context.Context
 		return nil
 	}
 
-	_, _ = io.Copy(io.Discard, resp.Body)
+	reason := youtubeAPIErrorReason(io.LimitReader(resp.Body, 64*1024))
+	reasonNote := ""
+	if reason != "" {
+		reasonNote = ": reason=" + reason
+	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		return &YouTubeAPIError{StatusCode: http.StatusUnauthorized, Category: "auth", Message: "youtube update video: unauthorized (status 401)"}
+		return &YouTubeAPIError{StatusCode: http.StatusUnauthorized, Category: "auth", Reason: reason, Message: "youtube update video: unauthorized (status 401)" + reasonNote}
 	case resp.StatusCode == http.StatusForbidden:
-		return &YouTubeAPIError{StatusCode: http.StatusForbidden, Category: "auth", Message: "youtube update video: forbidden (status 403)"}
+		return &YouTubeAPIError{StatusCode: http.StatusForbidden, Category: "auth", Reason: reason, Message: "youtube update video: forbidden (status 403)" + reasonNote}
 	case resp.StatusCode == http.StatusNotFound:
 		return &YouTubeAPIError{StatusCode: http.StatusNotFound, Category: "not_found", Message: "youtube update video: video not found (status 404)"}
 	case resp.StatusCode == http.StatusTooManyRequests:
@@ -292,12 +297,16 @@ func (s *YouTubeOAuthService) UpdateVideoPrivacy(ctx context.Context, accessToke
 		return nil
 	}
 
-	_, _ = io.Copy(io.Discard, resp.Body)
+	reason := youtubeAPIErrorReason(io.LimitReader(resp.Body, 64*1024))
+	reasonNote := ""
+	if reason != "" {
+		reasonNote = ": reason=" + reason
+	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		return &YouTubeAPIError{StatusCode: http.StatusUnauthorized, Category: "auth", Message: "youtube update video: unauthorized (status 401)"}
+		return &YouTubeAPIError{StatusCode: http.StatusUnauthorized, Category: "auth", Reason: reason, Message: "youtube update video: unauthorized (status 401)" + reasonNote}
 	case resp.StatusCode == http.StatusForbidden:
-		return &YouTubeAPIError{StatusCode: http.StatusForbidden, Category: "auth", Message: "youtube update video: forbidden (status 403)"}
+		return &YouTubeAPIError{StatusCode: http.StatusForbidden, Category: "auth", Reason: reason, Message: "youtube update video: forbidden (status 403)" + reasonNote}
 	case resp.StatusCode == http.StatusNotFound:
 		// Blocco #1 followup — Finding #4 (Phase-1 orphan-video
 		// recovery): wrap the typed sentinel via Go 1.20+ multi-%w
@@ -309,15 +318,38 @@ func (s *YouTubeOAuthService) UpdateVideoPrivacy(ctx context.Context, accessToke
 		// classifier (defense for any non-sentinel-aware code path)
 		// can confirm the 404 references OUR yt_pub row's video_id
 		// rather than a stale value from a previous target.
-		apiErr := &YouTubeAPIError{StatusCode: http.StatusNotFound, Category: "not_found", Message: "youtube update video: video not found (status 404)"}
+		apiErr := &YouTubeAPIError{StatusCode: http.StatusNotFound, Category: "not_found", Reason: reason, Message: "youtube update video: video not found (status 404)" + reasonNote}
 		return fmt.Errorf("%w: video_id=%s: %w", ErrYouTubeVideoNotFound, videoID, apiErr)
 	case resp.StatusCode == http.StatusTooManyRequests:
-		return &YouTubeAPIError{StatusCode: http.StatusTooManyRequests, Category: "rate_limit", Message: "youtube update video: rate limited (status 429)"}
+		return &YouTubeAPIError{StatusCode: http.StatusTooManyRequests, Category: "rate_limit", Reason: reason, Message: "youtube update video: rate limited (status 429)" + reasonNote}
 	case resp.StatusCode >= 500:
-		return &YouTubeAPIError{StatusCode: resp.StatusCode, Category: "server_error", Message: fmt.Sprintf("youtube update video: server error (status %d)", resp.StatusCode)}
+		return &YouTubeAPIError{StatusCode: resp.StatusCode, Category: "server_error", Reason: reason, Message: fmt.Sprintf("youtube update video: server error (status %d)%s", resp.StatusCode, reasonNote)}
 	default:
-		return &YouTubeAPIError{StatusCode: resp.StatusCode, Category: "unexpected", Message: fmt.Sprintf("youtube update video: unexpected status %d", resp.StatusCode)}
+		return &YouTubeAPIError{StatusCode: resp.StatusCode, Category: "unexpected", Reason: reason, Message: fmt.Sprintf("youtube update video: unexpected status %d%s", resp.StatusCode, reasonNote)}
 	}
+}
+
+var youtubeReasonSafePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,80}$`)
+
+// youtubeAPIErrorReason extracts only Google's stable machine reason from the
+// error envelope. It intentionally discards provider messages and request
+// details so diagnostics cannot expose tokens or user supplied metadata.
+func youtubeAPIErrorReason(body io.Reader) string {
+	var payload struct {
+		Error struct {
+			Errors []struct {
+				Reason string `json:"reason"`
+			} `json:"errors"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(body).Decode(&payload); err != nil || len(payload.Error.Errors) == 0 {
+		return ""
+	}
+	reason := strings.TrimSpace(payload.Error.Errors[0].Reason)
+	if !youtubeReasonSafePattern.MatchString(reason) {
+		return ""
+	}
+	return reason
 }
 
 // UpdateVideoMetadata applies a PARTIAL snippet patch (title /

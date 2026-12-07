@@ -217,7 +217,8 @@ type PublishWorker struct {
 	// (videos.insert). Wired at startup via SetYouTubeTargetPublicationStore.
 	// Nil at startup means the bypass is silently disabled — the
 	// pre-fix behaviour is preserved for callers that don't wire it.
-	ytPubLookup YouTubeTargetPublicationLookup
+	ytPubLookup               YouTubeTargetPublicationLookup
+	externalDeliveryFinalizer ExternalDeliveryPublicationFinalizer
 	// packageStateSync projects per-target publication completion back onto
 	// the Content Package aggregate. It is optional for legacy test fixtures.
 	packageStateSync ContentPackageStateSynchronizer

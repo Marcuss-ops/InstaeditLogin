@@ -96,6 +96,7 @@ func (a *App) publishWorkerSpec() worker.WorkerSpec {
 			// table is the contract boundary for the Blocco #1
 			// two-phase split (Phase-1 stamps, Phase-2 reads + videos.update).
 			pw.SetYouTubeTargetPublicationStore(a.runtime.youtubeTargetPublicationStore)
+			pw.SetExternalDeliveryPublicationFinalizer(repository.NewExternalDeliveryRepository(a.DB))
 			pw.SetContentPackageStateSynchronizer(repository.NewContentPackageRepository(a.DB))
 			// Per-channel-language posting: wire the NVIDIA translator so
 			// targets whose channel declares a language (metadata["language"])

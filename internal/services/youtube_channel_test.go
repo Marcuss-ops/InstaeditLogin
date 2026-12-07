@@ -213,6 +213,30 @@ func TestUpdateVideoPrivacy_ReturnsTypedErrorOn429(t *testing.T) {
 	}
 }
 
+func TestUpdateVideoPrivacyCapturesSafeProviderReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"sensitive provider detail","errors":[{"reason":"invalidPublishAt"}]}}`))
+	}))
+	defer srv.Close()
+
+	svc := newTestYouTubeService(srv)
+	err := svc.UpdateVideoPrivacy(t.Context(), "token", "VID123", "public", nil, "", "")
+	if err == nil {
+		t.Fatal("expected provider error")
+	}
+	var apiErr *YouTubeAPIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("expected *YouTubeAPIError, got %T", err)
+	}
+	if apiErr.Reason != "invalidPublishAt" || !strings.Contains(err.Error(), "reason=invalidPublishAt") {
+		t.Errorf("safe reason missing from error: reason=%q err=%v", apiErr.Reason, err)
+	}
+	if strings.Contains(err.Error(), "sensitive provider detail") {
+		t.Fatalf("provider message should not be surfaced: %v", err)
+	}
+}
+
 func TestUpdateVideoPrivacy_ReturnsTypedErrorOn5xx(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)

@@ -131,6 +131,7 @@ func (r *ExternalDeliveryRepository) ClaimDelivery(ctx context.Context, workerID
 		    SELECT id
 		      FROM external_deliveries
 		     WHERE status IN ('accepted', 'retry_wait')
+		       AND upload_job_id IS NULL
 		       AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
 		       AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
 		     ORDER BY created_at ASC

@@ -238,6 +238,7 @@ var transitionMap = map[ExternalDeliveryStatus]map[ExternalDeliveryStatus]bool{
 	ExternalDeliveryStatusRetryWait: {
 		ExternalDeliveryStatusDownloading: true, // re-fetch artifact on URL expiry
 		ExternalDeliveryStatusQueued:      true, // resume from queue (skip re-fetch)
+		ExternalDeliveryStatusPublishing:  true, // verified platform_media_id resumes enrichment/privacy only
 		ExternalDeliveryStatusBlockedAuth: true,
 		ExternalDeliveryStatusFailed:      true,
 		ExternalDeliveryStatusDeadLetter:  true, // retry budget exhausted

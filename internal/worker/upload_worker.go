@@ -189,6 +189,16 @@ type UploadDeliveryPostStore interface {
 	FindTargetByID(id int64) (*models.PostTarget, error)
 }
 
+// ExternalDeliveryPublicationStore is the checkpoint boundary for the
+// Velox delivery ledger. The upload worker stamps the platform media ID
+// immediately after YouTube returns it so replay can resume without another
+// videos.insert call.
+type ExternalDeliveryPublicationStore interface {
+	GetByUploadJobID(ctx context.Context, uploadJobID int64) (*models.ExternalDelivery, error)
+	StampPlatformMediaByUploadJobID(ctx context.Context, uploadJobID int64, mediaID, mediaURL string) error
+	ClearPlatformMediaByUploadJobID(ctx context.Context, uploadJobID int64, expectedMediaID string) error
+}
+
 // UploadWorkerOptions configures the worker pool sizing + cadence.
 // All fields are zero-value safe; defaults are applied in Run() so
 // NewUploadWorker never panics on a half-initialised options struct.
