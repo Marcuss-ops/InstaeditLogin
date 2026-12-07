@@ -74,17 +74,20 @@ func (m *VeloxModule) handleGetInternalDelivery(w http.ResponseWriter, req *http
 
 	youtubeVideoID := strFromPtr(delivery.PlatformMediaID)
 	resp := VeloxGetDeliveryResponse{
-		DeliveryID:      delivery.ID,
-		VeloxJobID:      delivery.ExternalDeliveryID,
-		Target:          m.resolveDeliveryTarget(req.Context(), delivery),
-		PublishStatus:   mapExternalDeliveryStatusToPublishStatus(delivery.Status),
-		ThumbnailStatus: mapExternalDeliveryStatusToThumbnailStatus(delivery.Status),
-		RemoteMediaID:   youtubeVideoID,
-		RemoteMediaURL:  strFromPtr(delivery.PlatformURL),
-		YouTubeVideoID:  youtubeVideoID,
-		Privacy:         privacyStatusFromMetadata(delivery.Metadata),
-		CreatedAt:       delivery.CreatedAt,
-		UpdatedAt:       delivery.UpdatedAt,
+		DeliveryID:       delivery.ID,
+		VeloxJobID:       delivery.ExternalDeliveryID,
+		Target:           m.resolveDeliveryTarget(req.Context(), delivery),
+		PublishStatus:    mapExternalDeliveryStatusToPublishStatus(delivery.Status),
+		ThumbnailStatus:  mapExternalDeliveryStatusToThumbnailStatus(delivery.Status),
+		RemoteMediaID:    youtubeVideoID,
+		RemoteMediaURL:   strFromPtr(delivery.PlatformURL),
+		YouTubeVideoID:   youtubeVideoID,
+		Privacy:          privacyStatusFromMetadata(delivery.Metadata),
+		RequestedPrivacy: privacyStatusFromMetadata(delivery.Metadata),
+		EffectivePrivacy: strFromPtr(delivery.PlatformPrivacyStatus),
+		PrivacyCheckedAt: delivery.PlatformPrivacyCheckedAt,
+		CreatedAt:        delivery.CreatedAt,
+		UpdatedAt:        delivery.UpdatedAt,
 	}
 	// Surface LastErrorCode + Message verbatim. omitempty drops
 	// the field on rows that haven't seen a failed transition

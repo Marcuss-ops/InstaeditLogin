@@ -152,7 +152,7 @@ func (r *ExternalDeliveryRepository) ClaimDelivery(ctx context.Context, workerID
 		          ed.download_url, ed.metadata, ed.publish_at, ed.callback_url,
 		          ed.status, ed.request_sha256,
 		          ed.upload_job_id, ed.post_id,
-		          ed.platform_media_id, ed.platform_url,
+		          ed.platform_media_id, ed.platform_url, ed.platform_privacy_status, ed.platform_privacy_checked_at,
 		          ed.last_error_code, ed.last_error_message,
 		          ed.created_at, ed.updated_at, ed.completed_at,
 		          ed.attempt_count, ed.max_attempts,

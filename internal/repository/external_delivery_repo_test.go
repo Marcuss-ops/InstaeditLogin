@@ -26,7 +26,7 @@ import (
 const deliveryFirstSelectColumns = `(?s)\s*SELECT id, source_system, external_delivery_id, idempotency_key, external_destination_id`
 
 // fixtureDeliveryRow is the row-builder used by Insert-related
-// tests. Returns a sqlmock Rows with 23 columns matching the
+// tests. Returns a sqlmock Rows matching the
 // schema of external_deliveries. Pass `now` for CreatedAt +
 // UpdatedAt; other fields populated from the model.
 func fixtureDeliveryRow(e *models.ExternalDelivery, now time.Time) *sqlmock.Rows {
@@ -37,7 +37,7 @@ func fixtureDeliveryRow(e *models.ExternalDelivery, now time.Time) *sqlmock.Rows
 		"download_url", "metadata", "publish_at", "callback_url",
 		"status", "request_sha256",
 		"upload_job_id", "post_id",
-		"platform_media_id", "platform_url",
+		"platform_media_id", "platform_url", "platform_privacy_status", "platform_privacy_checked_at",
 		"last_error_code", "last_error_message",
 		"created_at", "updated_at", "completed_at",
 		"attempt_count", "max_attempts",
@@ -49,7 +49,7 @@ func fixtureDeliveryRow(e *models.ExternalDelivery, now time.Time) *sqlmock.Rows
 		e.SourceArtifactID, e.ExpectedSHA256, e.ExpectedSizeBytes, e.ExpectedMimeType,
 		nil, []byte(`{}`), nil, nil,
 		string(e.Status), e.RequestSHA256,
-		nil, nil, nil, nil, nil, nil,
+		nil, nil, nil, nil, nil, nil, nil, nil,
 		now, now, nil,
 		e.AttemptCount, e.MaxAttempts,
 		nil, nil, nil,

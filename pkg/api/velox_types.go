@@ -195,6 +195,9 @@ type VeloxGetDeliveryResponse struct {
 	RemoteMediaURL   string                 `json:"remote_media_url,omitempty"`
 	YouTubeVideoID   string                 `json:"youtube_video_id,omitempty"`
 	Privacy          string                 `json:"privacy,omitempty"`
+	RequestedPrivacy string                 `json:"requested_privacy,omitempty"`
+	EffectivePrivacy string                 `json:"effective_privacy,omitempty"`
+	PrivacyCheckedAt *time.Time             `json:"privacy_checked_at,omitempty"`
 	LastErrorCode    string                 `json:"last_error_code,omitempty"`
 	LastErrorMessage string                 `json:"last_error_message,omitempty"`
 	CreatedAt        time.Time              `json:"created_at"`

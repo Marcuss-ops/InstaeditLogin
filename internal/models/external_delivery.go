@@ -393,10 +393,12 @@ type ExternalDelivery struct {
 	Status        ExternalDeliveryStatus `json:"status"` // 11-value CHECK
 	RequestSHA256 string                 `json:"-"`      // body hash for 409 detection; never serialised
 
-	UploadJobID     *int64  `json:"upload_job_id,omitempty"` // FK to upload_jobs(id)
-	PostID          *int64  `json:"post_id,omitempty"`       // BIGINT no FK per spec
-	PlatformMediaID *string `json:"platform_media_id,omitempty"`
-	PlatformURL     *string `json:"platform_url,omitempty"`
+	UploadJobID              *int64     `json:"upload_job_id,omitempty"` // FK to upload_jobs(id)
+	PostID                   *int64     `json:"post_id,omitempty"`       // BIGINT no FK per spec
+	PlatformMediaID          *string    `json:"platform_media_id,omitempty"`
+	PlatformURL              *string    `json:"platform_url,omitempty"`
+	PlatformPrivacyStatus    *string    `json:"platform_privacy_status,omitempty"`
+	PlatformPrivacyCheckedAt *time.Time `json:"platform_privacy_checked_at,omitempty"`
 
 	LastErrorCode    *string `json:"last_error_code,omitempty"`
 	LastErrorMessage *string `json:"last_error_message,omitempty"`

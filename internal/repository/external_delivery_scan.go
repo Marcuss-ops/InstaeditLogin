@@ -31,7 +31,7 @@ func scanExternalDeliveryByKey(ctx context.Context, q interface {
 		        download_url, metadata, publish_at, callback_url,
 		        status, request_sha256,
 		        upload_job_id, post_id,
-		        platform_media_id, platform_url,
+		        platform_media_id, platform_url, platform_privacy_status, platform_privacy_checked_at,
 		        last_error_code, last_error_message,
 		        created_at, updated_at, completed_at,
 		        attempt_count, max_attempts,
@@ -59,24 +59,26 @@ func scanExternalDeliveryByKey(ctx context.Context, q interface {
 // SELECT/INSERT statements that list the column.
 func scanExternalDeliveryByRow(row *sql.Row) (*models.ExternalDelivery, error) {
 	var (
-		e                   models.ExternalDelivery
-		rawStatus           string
-		rawDownloadURL      sql.NullString
-		rawCallbackURL      sql.NullString
-		rawPublishAt        sql.NullTime
-		rawUploadJobID      sql.NullInt64
-		rawPostID           sql.NullInt64
-		rawPlatformMediaID  sql.NullString
-		rawPlatformURL      sql.NullString
-		rawLastErrorCode    sql.NullString
-		rawLastErrorMessage sql.NullString
-		rawMetadata         []byte
-		rawCompletedAt      sql.NullTime
-		rawAttemptCount     sql.NullInt64
-		rawMaxAttempts      sql.NullInt64
-		rawLeaseExpiresAt   sql.NullTime
-		rawNextAttemptAt    sql.NullTime
-		rawLeasedByWorkerID sql.NullString
+		e                           models.ExternalDelivery
+		rawStatus                   string
+		rawDownloadURL              sql.NullString
+		rawCallbackURL              sql.NullString
+		rawPublishAt                sql.NullTime
+		rawUploadJobID              sql.NullInt64
+		rawPostID                   sql.NullInt64
+		rawPlatformMediaID          sql.NullString
+		rawPlatformURL              sql.NullString
+		rawPlatformPrivacy          sql.NullString
+		rawPlatformPrivacyCheckedAt sql.NullTime
+		rawLastErrorCode            sql.NullString
+		rawLastErrorMessage         sql.NullString
+		rawMetadata                 []byte
+		rawCompletedAt              sql.NullTime
+		rawAttemptCount             sql.NullInt64
+		rawMaxAttempts              sql.NullInt64
+		rawLeaseExpiresAt           sql.NullTime
+		rawNextAttemptAt            sql.NullTime
+		rawLeasedByWorkerID         sql.NullString
 	)
 	err := row.Scan(
 		&e.ID, &e.SourceSystem, &e.ExternalDeliveryID, &e.IdempotencyKey, &e.ExternalDestinationID,
@@ -84,7 +86,7 @@ func scanExternalDeliveryByRow(row *sql.Row) (*models.ExternalDelivery, error) {
 		&rawDownloadURL, &rawMetadata, &rawPublishAt, &rawCallbackURL,
 		&rawStatus, &e.RequestSHA256,
 		&rawUploadJobID, &rawPostID,
-		&rawPlatformMediaID, &rawPlatformURL,
+		&rawPlatformMediaID, &rawPlatformURL, &rawPlatformPrivacy, &rawPlatformPrivacyCheckedAt,
 		&rawLastErrorCode, &rawLastErrorMessage,
 		&e.CreatedAt, &e.UpdatedAt, &rawCompletedAt,
 		&rawAttemptCount, &rawMaxAttempts,
@@ -125,6 +127,14 @@ func scanExternalDeliveryByRow(row *sql.Row) (*models.ExternalDelivery, error) {
 	if rawPlatformURL.Valid {
 		s := rawPlatformURL.String
 		e.PlatformURL = &s
+	}
+	if rawPlatformPrivacy.Valid {
+		s := rawPlatformPrivacy.String
+		e.PlatformPrivacyStatus = &s
+	}
+	if rawPlatformPrivacyCheckedAt.Valid {
+		t := rawPlatformPrivacyCheckedAt.Time
+		e.PlatformPrivacyCheckedAt = &t
 	}
 	if rawLastErrorCode.Valid {
 		s := rawLastErrorCode.String
@@ -165,24 +175,26 @@ func scanExternalDeliveryByRow(row *sql.Row) (*models.ExternalDelivery, error) {
 // mechanical but adds a layer of indirection).
 func scanExternalDeliveryByRowFromRows(rows *sql.Rows) (*models.ExternalDelivery, error) {
 	var (
-		e                   models.ExternalDelivery
-		rawStatus           string
-		rawDownloadURL      sql.NullString
-		rawCallbackURL      sql.NullString
-		rawPublishAt        sql.NullTime
-		rawUploadJobID      sql.NullInt64
-		rawPostID           sql.NullInt64
-		rawPlatformMediaID  sql.NullString
-		rawPlatformURL      sql.NullString
-		rawLastErrorCode    sql.NullString
-		rawLastErrorMessage sql.NullString
-		rawMetadata         []byte
-		rawCompletedAt      sql.NullTime
-		rawAttemptCount     sql.NullInt64
-		rawMaxAttempts      sql.NullInt64
-		rawLeaseExpiresAt   sql.NullTime
-		rawNextAttemptAt    sql.NullTime
-		rawLeasedByWorkerID sql.NullString
+		e                           models.ExternalDelivery
+		rawStatus                   string
+		rawDownloadURL              sql.NullString
+		rawCallbackURL              sql.NullString
+		rawPublishAt                sql.NullTime
+		rawUploadJobID              sql.NullInt64
+		rawPostID                   sql.NullInt64
+		rawPlatformMediaID          sql.NullString
+		rawPlatformURL              sql.NullString
+		rawPlatformPrivacy          sql.NullString
+		rawPlatformPrivacyCheckedAt sql.NullTime
+		rawLastErrorCode            sql.NullString
+		rawLastErrorMessage         sql.NullString
+		rawMetadata                 []byte
+		rawCompletedAt              sql.NullTime
+		rawAttemptCount             sql.NullInt64
+		rawMaxAttempts              sql.NullInt64
+		rawLeaseExpiresAt           sql.NullTime
+		rawNextAttemptAt            sql.NullTime
+		rawLeasedByWorkerID         sql.NullString
 	)
 	err := rows.Scan(
 		&e.ID, &e.SourceSystem, &e.ExternalDeliveryID, &e.IdempotencyKey, &e.ExternalDestinationID,
@@ -190,7 +202,7 @@ func scanExternalDeliveryByRowFromRows(rows *sql.Rows) (*models.ExternalDelivery
 		&rawDownloadURL, &rawMetadata, &rawPublishAt, &rawCallbackURL,
 		&rawStatus, &e.RequestSHA256,
 		&rawUploadJobID, &rawPostID,
-		&rawPlatformMediaID, &rawPlatformURL,
+		&rawPlatformMediaID, &rawPlatformURL, &rawPlatformPrivacy, &rawPlatformPrivacyCheckedAt,
 		&rawLastErrorCode, &rawLastErrorMessage,
 		&e.CreatedAt, &e.UpdatedAt, &rawCompletedAt,
 		&rawAttemptCount, &rawMaxAttempts,
@@ -231,6 +243,14 @@ func scanExternalDeliveryByRowFromRows(rows *sql.Rows) (*models.ExternalDelivery
 	if rawPlatformURL.Valid {
 		s := rawPlatformURL.String
 		e.PlatformURL = &s
+	}
+	if rawPlatformPrivacy.Valid {
+		s := rawPlatformPrivacy.String
+		e.PlatformPrivacyStatus = &s
+	}
+	if rawPlatformPrivacyCheckedAt.Valid {
+		t := rawPlatformPrivacyCheckedAt.Time
+		e.PlatformPrivacyCheckedAt = &t
 	}
 	if rawLastErrorCode.Valid {
 		s := rawLastErrorCode.String

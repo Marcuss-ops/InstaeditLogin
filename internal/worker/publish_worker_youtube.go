@@ -197,7 +197,7 @@ func (w *PublishWorker) publishYouTubePhase2(ctx context.Context, target *models
 						// Privacy transition succeeded — stamp the terminal
 						// published state via the shared helper (also used by
 						// the native-publishAt fast path above).
-						return w.markYouTubeTargetPublished(ctx, target, account, ytPub, post)
+						return w.markYouTubeTargetPublished(ctx, target, account, ytPub, post, effectivePrivacy)
 					}
 				}
 			}
@@ -249,6 +249,7 @@ func (w *PublishWorker) markYouTubeTargetPublished(
 	account *models.PlatformAccount,
 	ytPub *models.YouTubeTargetPublication,
 	post *models.Post,
+	effectivePrivacy string,
 ) (bool, error) {
 	// (1) Stamp published_at on the YT pub row. MarkPublished is an
 	// Upsert-shaped stamped-once helper; 0 rows affected is treated as
@@ -263,7 +264,7 @@ func (w *PublishWorker) markYouTubeTargetPublished(
 		videoID := strings.TrimSpace(*ytPub.YouTubeVideoID)
 		if videoID != "" {
 			videoURL := "https://www.youtube.com/watch?v=" + videoID
-			if err := w.externalDeliveryFinalizer.MarkPublishedByUploadJobID(ctx, *post.UploadJobID, post.ID, videoID, videoURL); err != nil {
+			if err := w.externalDeliveryFinalizer.MarkPublishedByUploadJobID(ctx, *post.UploadJobID, post.ID, videoID, videoURL, effectivePrivacy); err != nil {
 				return false, fmt.Errorf("settle Velox external delivery for upload_job=%d: %w", *post.UploadJobID, err)
 			}
 		}
@@ -373,7 +374,7 @@ func (w *PublishWorker) settleNativePublish(
 	if details.Privacy == "public" {
 		// YouTube performed the scheduled transition — settle the
 		// bookkeeping only. No videos.update (quota saved).
-		return w.markYouTubeTargetPublished(ctx, target, account, ytPub, post)
+		return w.markYouTubeTargetPublished(ctx, target, account, ytPub, post, details.Privacy)
 	}
 
 	// Still private. Inside the grace window YouTube is likely still
@@ -431,7 +432,7 @@ func (w *PublishWorker) settleNativePublish(
 		w.markExternalDeliveryRetry(ctx, post, "YOUTUBE_PRIVACY_MISMATCH", "YouTube visibility did not become public; saved video retained for retry")
 		return false, w.markFailed(target, "native publish privacy verification mismatch: requested=public actual="+actual)
 	}
-	return w.markYouTubeTargetPublished(ctx, target, account, ytPub, post)
+	return w.markYouTubeTargetPublished(ctx, target, account, ytPub, post, verified.Privacy)
 }
 
 // canonicalCanaryUploader (Task 7/10) is the YouTube canary pre-flight
@@ -481,7 +482,7 @@ type YouTubeTargetPublicationLookup interface {
 // ExternalDeliveryPublicationFinalizer settles the upstream delivery journal
 // after the publish worker verifies the platform's effective privacy.
 type ExternalDeliveryPublicationFinalizer interface {
-	MarkPublishedByUploadJobID(ctx context.Context, uploadJobID, postID int64, mediaID, mediaURL string) error
+	MarkPublishedByUploadJobID(ctx context.Context, uploadJobID, postID int64, mediaID, mediaURL, effectivePrivacy string) error
 	MarkPublishingByUploadJobID(ctx context.Context, uploadJobID int64, mediaID, mediaURL string) error
 	MarkRetryWaitByUploadJobID(ctx context.Context, uploadJobID int64, code, message string) error
 	ClearPlatformMediaByUploadJobID(ctx context.Context, uploadJobID int64, expectedMediaID string) error

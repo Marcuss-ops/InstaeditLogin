@@ -96,7 +96,7 @@ func (r *ExternalDeliveryRepository) GetByUploadJobID(ctx context.Context, uploa
 		        download_url, metadata, publish_at, callback_url,
 		        status, request_sha256,
 		        upload_job_id, post_id,
-		        platform_media_id, platform_url,
+		        platform_media_id, platform_url, platform_privacy_status, platform_privacy_checked_at,
 		        last_error_code, last_error_message,
 		        created_at, updated_at, completed_at,
 		        attempt_count, max_attempts,
@@ -254,9 +254,10 @@ func checkExternalDeliveryRowsAffected(res sql.Result, operation string, uploadJ
 // MarkPublishedByUploadJobID settles the Velox-facing journal only after the
 // publish worker has verified the requested YouTube visibility. The same
 // media ID is an idempotent replay; a conflicting ID never overwrites it.
-func (r *ExternalDeliveryRepository) MarkPublishedByUploadJobID(ctx context.Context, uploadJobID, postID int64, mediaID, mediaURL string) error {
-	if uploadJobID <= 0 || postID <= 0 || strings.TrimSpace(mediaID) == "" {
-		return errors.New("external delivery MarkPublished: uploadJobID, postID and mediaID are required")
+func (r *ExternalDeliveryRepository) MarkPublishedByUploadJobID(ctx context.Context, uploadJobID, postID int64, mediaID, mediaURL, effectivePrivacy string) error {
+	effectivePrivacy = strings.ToLower(strings.TrimSpace(effectivePrivacy))
+	if uploadJobID <= 0 || postID <= 0 || strings.TrimSpace(mediaID) == "" || (effectivePrivacy != "private" && effectivePrivacy != "unlisted" && effectivePrivacy != "public") {
+		return errors.New("external delivery MarkPublished: uploadJobID, postID, mediaID and verified privacy are required")
 	}
 	mediaID = strings.TrimSpace(mediaID)
 	res, err := r.db.ExecContext(ctx,
@@ -265,6 +266,8 @@ func (r *ExternalDeliveryRepository) MarkPublishedByUploadJobID(ctx context.Cont
 		     post_id = $2,
 		     platform_media_id = COALESCE(platform_media_id, $3),
 		     platform_url = COALESCE(NULLIF(platform_url, ''), NULLIF($4, '')),
+		     platform_privacy_status = $5,
+		     platform_privacy_checked_at = NOW(),
 		     last_error_code = NULL,
 		     last_error_message = NULL,
 		     completed_at = COALESCE(completed_at, NOW()),
@@ -272,7 +275,7 @@ func (r *ExternalDeliveryRepository) MarkPublishedByUploadJobID(ctx context.Cont
 		 WHERE upload_job_id = $1
 		   AND (platform_media_id IS NULL OR platform_media_id = $3)
 		   AND status <> 'published'`,
-		uploadJobID, postID, mediaID, strings.TrimSpace(mediaURL))
+		uploadJobID, postID, mediaID, strings.TrimSpace(mediaURL), effectivePrivacy)
 	if err != nil {
 		return fmt.Errorf("external delivery MarkPublished: %w", err)
 	}

@@ -215,11 +215,36 @@ func TestHandleGetInternalDelivery_Spec8_PrivacyFromMetadata(t *testing.T) {
 	if got.Privacy != "private" {
 		t.Errorf("Privacy: want private, got %q", got.Privacy)
 	}
+	if got.RequestedPrivacy != "private" || got.EffectivePrivacy != "" {
+		t.Errorf("privacy evidence: requested=%q effective=%q; want private/empty before verification", got.RequestedPrivacy, got.EffectivePrivacy)
+	}
 	if got.PublishStatus != "scheduled" {
 		t.Errorf("PublishStatus: want scheduled (queued in 11-status → §8 scheduled), got %q", got.PublishStatus)
 	}
 	if got.ThumbnailStatus != "pending" {
 		t.Errorf("ThumbnailStatus: want pending (queued is in-flight), got %q", got.ThumbnailStatus)
+	}
+}
+
+func TestHandleGetInternalDeliverySeparatesRequestedAndVerifiedPrivacy(t *testing.T) {
+	store := newFakeDeliveryStorage()
+	meta := json.RawMessage(`{"privacy_status":"private"}`)
+	store.seedRowExt("sdel_privacy", models.ExternalDeliveryStatusPublished, "", "", "", "video-1", "https://youtube.test/video-1", nil, meta)
+	effective := "public"
+	checkedAt := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	store.rows["sdel_privacy"].PlatformPrivacyStatus = &effective
+	store.rows["sdel_privacy"].PlatformPrivacyCheckedAt = &checkedAt
+	r := newVeloxTestRouter(t, store, "secret-token")
+	w := testSendRequest(t, r, http.MethodGet, "/internal/v1/deliveries/sdel_privacy", "Bearer secret-token")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var got VeloxGetDeliveryResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.RequestedPrivacy != "private" || got.EffectivePrivacy != "public" || got.PrivacyCheckedAt == nil || !got.PrivacyCheckedAt.Equal(checkedAt) {
+		t.Fatalf("privacy projection requested=%q effective=%q checked_at=%v", got.RequestedPrivacy, got.EffectivePrivacy, got.PrivacyCheckedAt)
 	}
 }
 
