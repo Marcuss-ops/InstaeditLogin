@@ -35,20 +35,49 @@ func (r *ExternalDeliveryRepository) RetryForPublish(ctx context.Context, id str
 	if deliveryStatus == string(models.ExternalDeliveryStatusPublished) {
 		return string(models.ExternalDeliveryStatusPublished), nil
 	}
-	if deliveryStatus != string(models.ExternalDeliveryStatusRetryWait) && deliveryStatus != string(models.ExternalDeliveryStatusFailed) {
+	manualDeadLetterRetry := deliveryStatus == string(models.ExternalDeliveryStatusDeadLetter)
+	if !manualDeadLetterRetry && deliveryStatus != string(models.ExternalDeliveryStatusRetryWait) && deliveryStatus != string(models.ExternalDeliveryStatusFailed) {
 		return "", fmt.Errorf("%w: delivery status=%s", ErrExternalDeliveryRetryUnavailable, deliveryStatus)
 	}
 	if !postID.Valid || !mediaID.Valid || strings.TrimSpace(mediaID.String) == "" {
 		return "", fmt.Errorf("%w: delivery has no saved platform media id", ErrExternalDeliveryRetryUnavailable)
 	}
+	var uploadJobID sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT upload_job_id FROM external_deliveries WHERE id=$1`, strings.TrimSpace(id)).Scan(&uploadJobID); err != nil {
+		return "", fmt.Errorf("external delivery retry upload-job lookup: %w", err)
+	}
+	if !uploadJobID.Valid || uploadJobID.Int64 <= 0 {
+		return "", fmt.Errorf("%w: delivery has no linked upload job", ErrExternalDeliveryRetryUnavailable)
+	}
 	var targetID int64
 	var targetStatus string
-	err = tx.QueryRowContext(ctx, `SELECT id, status FROM post_targets WHERE post_id=$1 ORDER BY id LIMIT 1 FOR UPDATE`, postID.Int64).Scan(&targetID, &targetStatus)
+	err = tx.QueryRowContext(ctx, `SELECT p.id, p.status
+		FROM post_targets p
+		JOIN youtube_target_publications y ON y.post_target_id=p.id
+		WHERE y.upload_job_id=$1 AND p.post_id=$2
+		FOR UPDATE OF p`, uploadJobID.Int64, postID.Int64).Scan(&targetID, &targetStatus)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("%w: linked post has no target", ErrExternalDeliveryRetryUnavailable)
 	}
 	if err != nil {
 		return "", fmt.Errorf("external delivery retry target lookup: %w", err)
+	}
+	if manualDeadLetterRetry {
+		// A manual retry from the terminal state is permitted only for the
+		// exact target whose YouTube checkpoint is still present. This queues
+		// enrichment/privacy work against that saved video; it cannot re-enter
+		// the artifact upload path or create another videos.insert request.
+		var youtubeVideoID, youtubeState string
+		if err := tx.QueryRowContext(ctx, `SELECT youtube_video_id, state::text
+			FROM youtube_target_publications WHERE upload_job_id=$1`, uploadJobID.Int64).Scan(&youtubeVideoID, &youtubeState); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return "", fmt.Errorf("%w: dead-letter retry has no YouTube publication checkpoint", ErrExternalDeliveryRetryUnavailable)
+			}
+			return "", fmt.Errorf("external delivery retry YouTube checkpoint lookup: %w", err)
+		}
+		if strings.TrimSpace(youtubeVideoID) == "" || strings.TrimSpace(youtubeVideoID) != strings.TrimSpace(mediaID.String) || youtubeState != "youtube_uploaded" {
+			return "", fmt.Errorf("%w: dead-letter retry requires the matching uploaded YouTube video checkpoint", ErrExternalDeliveryRetryUnavailable)
+		}
 	}
 	switch targetStatus {
 	case string(models.PostStatusPublished):
@@ -57,6 +86,10 @@ func (r *ExternalDeliveryRepository) RetryForPublish(ctx context.Context, id str
 		// Already queued or owned by a worker. The request is idempotent.
 		return "processing", nil
 	case string(models.PostStatusFailed), string(models.PostStatusRetrying):
+	case string(models.PostStatusDLQ), string(models.PostStatus("dead_letter")):
+		if !manualDeadLetterRetry {
+			return "", fmt.Errorf("%w: target status=%s", ErrExternalDeliveryRetryUnavailable, targetStatus)
+		}
 	default:
 		return "", fmt.Errorf("%w: target status=%s", ErrExternalDeliveryRetryUnavailable, targetStatus)
 	}
@@ -66,15 +99,32 @@ func (r *ExternalDeliveryRepository) RetryForPublish(ctx context.Context, id str
 	if err := lockPostTx(tx, postID.Int64); err != nil {
 		return "", fmt.Errorf("external delivery retry lock post: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE post_targets SET status='queued', next_attempt_at=NOW(), next_retry_at=NOW(),
-		error_message='', last_error_code=NULL, completed_at=NULL, lease_owner_id=NULL, leased_until=NULL, heartbeat_at=NULL
-		WHERE id=$1 AND status IN ('failed','retrying')`, targetID); err != nil {
+	resetAttempts := 0
+	allowedStatuses := `('failed','retrying')`
+	if manualDeadLetterRetry {
+		resetAttempts = 1
+		allowedStatuses = `('failed','retrying','dlq','dead_letter')`
+	}
+	query := `UPDATE post_targets SET status='queued', next_attempt_at=NOW(), next_retry_at=NOW(),
+		error_message='', last_error_code=NULL, completed_at=NULL, lease_owner_id=NULL, leased_until=NULL, heartbeat_at=NULL,
+		attempt_count=CASE WHEN $2=1 THEN 0 ELSE attempt_count END, version=version+1
+		WHERE id=$1 AND status IN ` + allowedStatuses
+	updateResult, err := tx.ExecContext(ctx, query, targetID, resetAttempts)
+	if err != nil {
 		return "", fmt.Errorf("external delivery retry enqueue target: %w", err)
+	}
+	updated, err := updateResult.RowsAffected()
+	if err != nil {
+		return "", fmt.Errorf("external delivery retry enqueue target rows affected: %w", err)
+	}
+	if updated != 1 {
+		return "", fmt.Errorf("%w: linked target changed before retry", ErrExternalDeliveryRetryUnavailable)
 	}
 	if err := persistAggregatePostStatusLockedTx(tx, postID.Int64); err != nil {
 		return "", fmt.Errorf("external delivery retry aggregate: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE external_deliveries SET status='retry_wait', next_attempt_at=NOW(), updated_at=NOW(), completed_at=NULL WHERE id=$1`, strings.TrimSpace(id)); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE external_deliveries SET status='retry_wait', next_attempt_at=NOW(), updated_at=NOW(), completed_at=NULL,
+		last_error_code=NULL, last_error_message=NULL WHERE id=$1`, strings.TrimSpace(id)); err != nil {
 		return "", fmt.Errorf("external delivery retry journal: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
