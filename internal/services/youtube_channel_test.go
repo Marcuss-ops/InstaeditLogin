@@ -149,6 +149,33 @@ func TestUpdateVideoPrivacy_StatusOnly(t *testing.T) {
 	}
 }
 
+func TestUpdateVideoPrivacy_PrivateVisibilityTransitions(t *testing.T) {
+	for _, targetPrivacy := range []string{"unlisted", "public"} {
+		t.Run("private_to_"+targetPrivacy, func(t *testing.T) {
+			var body map[string]interface{}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("part") != "status" {
+					t.Errorf("part=%q, want status-only visibility update", r.URL.Query().Get("part"))
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode body: %v", err)
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			svc := newTestYouTubeService(srv)
+			if err := svc.UpdateVideoPrivacy(t.Context(), "token", "VID123", targetPrivacy, nil, "", ""); err != nil {
+				t.Fatalf("UpdateVideoPrivacy(%s): %v", targetPrivacy, err)
+			}
+			status, ok := body["status"].(map[string]interface{})
+			if !ok || status["privacyStatus"] != targetPrivacy {
+				t.Fatalf("status=%v, want privacyStatus=%q", body["status"], targetPrivacy)
+			}
+		})
+	}
+}
+
 // TestUpdateVideoPrivacy_ScheduledPublishing verifies that a future
 // publishAt is formatted correctly and forces privacyStatus=private.
 func TestUpdateVideoPrivacy_ScheduledPublishing(t *testing.T) {
@@ -214,26 +241,30 @@ func TestUpdateVideoPrivacy_ReturnsTypedErrorOn429(t *testing.T) {
 }
 
 func TestUpdateVideoPrivacyCapturesSafeProviderReason(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"error":{"message":"sensitive provider detail","errors":[{"reason":"invalidPublishAt"}]}}`))
-	}))
-	defer srv.Close()
+	for _, reason := range []string{"invalidPublishAt", "invalidValue", "forbiddenPrivacySetting"} {
+		t.Run(reason, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"sensitive provider detail","errors":[{"reason":"` + reason + `"}]}}`))
+			}))
+			defer srv.Close()
 
-	svc := newTestYouTubeService(srv)
-	err := svc.UpdateVideoPrivacy(t.Context(), "token", "VID123", "public", nil, "", "")
-	if err == nil {
-		t.Fatal("expected provider error")
-	}
-	var apiErr *YouTubeAPIError
-	if !errors.As(err, &apiErr) {
-		t.Fatalf("expected *YouTubeAPIError, got %T", err)
-	}
-	if apiErr.Reason != "invalidPublishAt" || !strings.Contains(err.Error(), "reason=invalidPublishAt") {
-		t.Errorf("safe reason missing from error: reason=%q err=%v", apiErr.Reason, err)
-	}
-	if strings.Contains(err.Error(), "sensitive provider detail") {
-		t.Fatalf("provider message should not be surfaced: %v", err)
+			svc := newTestYouTubeService(srv)
+			err := svc.UpdateVideoPrivacy(t.Context(), "token", "VID123", "public", nil, "", "")
+			if err == nil {
+				t.Fatal("expected provider error")
+			}
+			var apiErr *YouTubeAPIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("expected *YouTubeAPIError, got %T", err)
+			}
+			if apiErr.Reason != reason || !strings.Contains(err.Error(), "reason="+reason) {
+				t.Errorf("safe reason missing from error: reason=%q err=%v", apiErr.Reason, err)
+			}
+			if strings.Contains(err.Error(), "sensitive provider detail") {
+				t.Fatalf("provider message should not be surfaced: %v", err)
+			}
+		})
 	}
 }
 
