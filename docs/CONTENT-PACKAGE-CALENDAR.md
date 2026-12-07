@@ -3,7 +3,7 @@
 `GET /api/v1/content-packages/calendar` returns scheduled content packages
 for the authenticated workspace. Each item includes its saved metadata,
 channel targets, schedule, and the current per-target publication projection
-(upload/post status, YouTube delivery state, video ID, thumbnail status,
+(upload/post status, YouTube delivery state, video ID and watch URL, thumbnail status,
 requested and read-back privacy, privacy check time, retry/backoff, attempt
 count, and delivery error when present).
 

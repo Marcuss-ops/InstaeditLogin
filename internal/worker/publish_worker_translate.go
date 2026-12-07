@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -128,11 +127,7 @@ func (w *PublishWorker) localizeForChannel(ctx context.Context, target *models.P
 	if w.nvidiaTranslator != nil {
 		tr, err := w.nvidiaTranslator.Translate(ctx, req)
 		if err != nil {
-			if !errors.Is(err, services.ErrNVIDIANotConfigured) {
-				return nil, false, fmt.Errorf("channel language translation title (post=%d lang=%s): %w", post.ID, channelLang, err)
-			}
-			w.logger.Warn("publish worker: NVIDIA not configured — keeping original title",
-				"target_id", target.ID, "post_id", post.ID, "channel_language", channelLang)
+			return nil, false, fmt.Errorf("channel language translation title (post=%d lang=%s): %w", post.ID, channelLang, err)
 		} else if tr != nil {
 			localizedTitle = tr.Title
 			// Compatibility path for deployments that have not wired Argos.

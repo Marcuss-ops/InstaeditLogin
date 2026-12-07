@@ -370,6 +370,7 @@ const qReleaseLease = `UPDATE post_targets
 
 const qMarkDeadLetter = `UPDATE post_targets
  SET status = 'dlq',
+     attempt_count = attempt_count + 1,
      lease_owner_id = NULL,
      leased_until = NULL,
      heartbeat_at = NULL,

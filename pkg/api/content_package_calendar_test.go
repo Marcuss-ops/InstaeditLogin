@@ -56,7 +56,7 @@ func TestHandleListContentPackageCalendar_ReturnsScheduleMetadataTargetsAndDeliv
 			Schedule: &models.ContentSchedule{ID: 41, ContentPackageID: 31, ScheduledAt: scheduledAt, Status: "scheduled"},
 		}},
 		targets:      []*models.ContentPackageTarget{{ContentPackageID: 31, PlatformAccountID: 91, Language: "it", PrivacyStatus: "private", Enabled: true}},
-		publications: []*models.ContentPackagePublicationStatus{{ContentPackageID: 31, TargetAccountID: 91, Language: "it", UploadJobStatus: "completed", TargetStatus: "published", YouTubeVideoID: stringPointer("yt-91")}},
+		publications: []*models.ContentPackagePublicationStatus{{ContentPackageID: 31, TargetAccountID: 91, Language: "it", UploadJobStatus: "completed", TargetStatus: "published", YouTubeVideoID: stringPointer("yt-91"), YouTubeVideoURL: "https://www.youtube.com/watch?v=yt-91"}},
 	}
 	r := &Router{
 		contentPackageStore: store,
@@ -98,7 +98,7 @@ func TestHandleListContentPackageCalendar_ReturnsScheduleMetadataTargetsAndDeliv
 	if item.Metadata == nil || item.Metadata.Title != "Titolo salvato" || item.Schedule == nil || !item.Schedule.ScheduledAt.Equal(scheduledAt) {
 		t.Fatalf("metadata/schedule missing or wrong: %+v", item)
 	}
-	if len(item.Targets) != 1 || item.Targets[0].PlatformAccountID != 91 || item.Targets[0].ChannelName != "Canale IT" || len(item.Publications) != 1 || item.Publications[0].YouTubeVideoID == nil || *item.Publications[0].YouTubeVideoID != "yt-91" {
+	if len(item.Targets) != 1 || item.Targets[0].PlatformAccountID != 91 || item.Targets[0].ChannelName != "Canale IT" || len(item.Publications) != 1 || item.Publications[0].YouTubeVideoID == nil || *item.Publications[0].YouTubeVideoID != "yt-91" || item.Publications[0].YouTubeVideoURL != "https://www.youtube.com/watch?v=yt-91" {
 		t.Fatalf("channel delivery data missing: %+v", item)
 	}
 	if store.limit != 9 || !store.from.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)) || !store.to.Equal(time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)) {

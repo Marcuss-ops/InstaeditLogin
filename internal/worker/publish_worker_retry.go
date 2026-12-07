@@ -9,7 +9,7 @@ import (
 	"github.com/Marcuss-ops/InstaeditLogin/internal/services"
 )
 
-// defaultRateLimitBackoff is the fallback delay when the platform's
+// defaultRateLimitBackoff is the fallback delay when the provider's
 // rate-limit error carries no usable Retry-After hint (RetryAfter=0 is
 // documented as "caller uses default backoff" in both RateLimitError
 // and ProviderError). 60s is one publish-worker tick beyond the 30s
@@ -51,6 +51,18 @@ func (w *PublishWorker) markRateLimited(target *models.PostTarget, pubErr error)
 	}
 	if retryAfter <= 0 {
 		retryAfter = defaultRateLimitBackoff
+	}
+	if _, ok := w.postRepo.(LeaseAwarePublisherPostStore); ok && target.AttemptCount+1 >= maxPublishTargetAttempts {
+		if err := w.deadLetterTarget(context.Background(), target, pubErr.Error()); err != nil {
+			return errors.Join(errors.New("dead-letter rate-limited target: "+err.Error()), pubErr)
+		}
+		target.AttemptCount++
+		if post, err := w.postRepo.FindByID(target.PostID); err == nil {
+			w.markExternalDeliveryDeadLetter(context.Background(), post, pubErr.Error())
+		} else {
+			w.logger.Error("publish worker: load post for terminal rate-limit status failed", "post_id", target.PostID, "error", err)
+		}
+		return nil
 	}
 	nextAttempt := time.Now().Add(retryAfter)
 	if leaseStore, ok := w.postRepo.(markRateLimitedRetryer); ok {

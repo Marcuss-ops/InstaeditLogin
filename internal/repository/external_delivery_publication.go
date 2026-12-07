@@ -219,6 +219,29 @@ func (r *ExternalDeliveryRepository) MarkRetryWaitByUploadJobID(ctx context.Cont
 	return checkExternalDeliveryRowsAffected(res, "MarkRetryWait", uploadJobID)
 }
 
+// MarkDeadLetterByUploadJobID closes an upstream publication journal when
+// the corresponding post target exhausts its bounded publish retry budget.
+// The saved media ID and URL are deliberately preserved for operator review.
+func (r *ExternalDeliveryRepository) MarkDeadLetterByUploadJobID(ctx context.Context, uploadJobID int64, code, message string) error {
+	if uploadJobID <= 0 {
+		return errors.New("external delivery MarkDeadLetter: uploadJobID must be positive")
+	}
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE external_deliveries
+		 SET status = 'dead_letter',
+		     last_error_code = NULLIF($2, ''),
+		     last_error_message = NULLIF($3, ''),
+		     completed_at = COALESCE(completed_at, NOW()),
+		     updated_at = NOW()
+		 WHERE upload_job_id = $1
+		   AND status IN ('downloading', 'artifact_verified', 'ingest_completed', 'queued', 'publishing', 'retry_wait', 'dead_letter')`,
+		uploadJobID, strings.TrimSpace(code), strings.TrimSpace(message))
+	if err != nil {
+		return fmt.Errorf("external delivery MarkDeadLetter: %w", err)
+	}
+	return checkExternalDeliveryRowsAffected(res, "MarkDeadLetter", uploadJobID)
+}
+
 // ClearPlatformMediaByUploadJobID removes a checkpoint only when YouTube
 // confirms that exact video no longer exists. This permits one safe re-upload
 // after orphan detection without clearing a newer media ID.

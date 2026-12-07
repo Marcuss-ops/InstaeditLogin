@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/credentials"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
@@ -264,6 +265,40 @@ func TestPublishTarget_TranslationError_MarksTargetFailed(t *testing.T) {
 	}
 	if !strings.Contains(final.ErrorMessage, "channel language translation") {
 		t.Errorf("ErrorMessage should explain the translation failure, got %q", final.ErrorMessage)
+	}
+}
+
+func TestPublishTarget_TranslationProviderNotConfiguredKeepsVideoPrivate(t *testing.T) {
+	post := translateTestPost("Source title", "Source description", "it")
+	_, svc, w := newTranslateTestRig("es", post)
+	w.nvidiaTranslator = &fakeTranslator{err: services.ErrNVIDIANotConfigured}
+	if err := w.publishTarget(context.Background(), scheduledTarget()); err == nil {
+		t.Fatal("publishTarget error=nil, want required-translation configuration error")
+	}
+	if svc.publishCalls != 0 {
+		t.Fatalf("provider published source-language metadata: calls=%d", svc.publishCalls)
+	}
+}
+
+func TestPublishTarget_Translation429HonorsRetryAfter(t *testing.T) {
+	post := translateTestPost("Come iniziare", "Guida semplice.", "it")
+	posts, svc, w := newTranslateTestRig("es", post)
+	const retryAfter = 75 * time.Second
+	w.nvidiaTranslator = &fakeTranslator{err: &services.RateLimitError{RetryAfter: retryAfter}}
+	before := time.Now()
+	if err := w.publishTarget(context.Background(), scheduledTarget()); err != nil {
+		t.Fatalf("publishTarget: %v", err)
+	}
+	after := time.Now()
+	if svc.publishCalls != 0 {
+		t.Fatalf("published video despite translation 429: calls=%d", svc.publishCalls)
+	}
+	if posts.markRateLimitedRetryCalls != 1 {
+		t.Fatalf("rate-limit requeue calls=%d, want 1", posts.markRateLimitedRetryCalls)
+	}
+	got := posts.markRateLimitedRetryAts[0]
+	if got.Before(before.Add(retryAfter)) || got.After(after.Add(retryAfter)) {
+		t.Fatalf("next attempt=%s, want now + %s", got, retryAfter)
 	}
 }
 

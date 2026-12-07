@@ -509,6 +509,7 @@ type ExternalDeliveryPublicationFinalizer interface {
 	MarkPublishedByUploadJobID(ctx context.Context, uploadJobID, postID int64, mediaID, mediaURL, effectivePrivacy string) error
 	MarkPublishingByUploadJobID(ctx context.Context, uploadJobID int64, mediaID, mediaURL string) error
 	MarkRetryWaitByUploadJobID(ctx context.Context, uploadJobID int64, code, message string) error
+	MarkDeadLetterByUploadJobID(ctx context.Context, uploadJobID int64, code, message string) error
 	ClearPlatformMediaByUploadJobID(ctx context.Context, uploadJobID int64, expectedMediaID string) error
 }
 
@@ -537,6 +538,15 @@ func (w *PublishWorker) markExternalDeliveryRetry(ctx context.Context, post *mod
 	}
 	if err := w.externalDeliveryFinalizer.MarkRetryWaitByUploadJobID(ctx, *post.UploadJobID, code, message); err != nil {
 		w.logger.Error("publish worker: failed to persist Velox retry state", "upload_job_id", *post.UploadJobID, "error", err)
+	}
+}
+
+func (w *PublishWorker) markExternalDeliveryDeadLetter(ctx context.Context, post *models.Post, message string) {
+	if post == nil || post.UploadJobID == nil || *post.UploadJobID <= 0 || w.externalDeliveryFinalizer == nil {
+		return
+	}
+	if err := w.externalDeliveryFinalizer.MarkDeadLetterByUploadJobID(ctx, *post.UploadJobID, "PUBLISH_RETRIES_EXHAUSTED", message); err != nil {
+		w.logger.Error("publish worker: failed to persist terminal Velox delivery status", "upload_job_id", *post.UploadJobID, "error", err)
 	}
 }
 

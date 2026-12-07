@@ -112,6 +112,31 @@ func TestExternalDeliveryMarkRetryWaitDoesNotClearUploadLink(t *testing.T) {
 	}
 }
 
+func TestExternalDeliveryMarkDeadLetterPreservesUploadLink(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := NewExternalDeliveryRepository(db)
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE external_deliveries
+		 SET status = 'dead_letter',
+		     last_error_code = NULLIF($2, ''),
+		     last_error_message = NULLIF($3, ''),
+		     completed_at = COALESCE(completed_at, NOW()),
+		     updated_at = NOW()
+		 WHERE upload_job_id = $1
+		   AND status IN ('downloading', 'artifact_verified', 'ingest_completed', 'queued', 'publishing', 'retry_wait', 'dead_letter')`)).
+		WithArgs(int64(91), "PUBLISH_RETRIES_EXHAUSTED", "translation provider unavailable").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	if err := repo.MarkDeadLetterByUploadJobID(context.Background(), 91, "PUBLISH_RETRIES_EXHAUSTED", "translation provider unavailable"); err != nil {
+		t.Fatalf("MarkDeadLetterByUploadJobID: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestExternalDeliveryClearPlatformMediaUsesExpectedID(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {

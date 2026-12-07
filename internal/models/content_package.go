@@ -136,6 +136,7 @@ type ContentPackagePublicationStatus struct {
 	PostTargetID            *int64     `json:"post_target_id,omitempty"`
 	TargetStatus            string     `json:"target_status,omitempty"`
 	YouTubeVideoID          *string    `json:"youtube_video_id,omitempty"`
+	YouTubeVideoURL         string     `json:"youtube_video_url,omitempty"`
 	YouTubeDeliveryState    string     `json:"youtube_delivery_state,omitempty"`
 	YouTubeUploadStatus     string     `json:"youtube_upload_status,omitempty"`
 	YouTubeProcessingStatus string     `json:"youtube_processing_status,omitempty"`

@@ -9,6 +9,8 @@ import (
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
 )
 
+const maxPublishTargetAttempts = 8
+
 // updateTargetStatus persists a child-job mutation with a lease CAS when the
 // SQL repository supports it. The fallback keeps older in-memory fixtures
 // usable while production always takes the lease-aware branch.
@@ -51,6 +53,18 @@ func publishRetryBackoff(attempt int) time.Duration {
 
 func (w *PublishWorker) retryTarget(ctx context.Context, target *models.PostTarget, reason string) error {
 	if leaseStore, ok := w.postRepo.(LeaseAwarePublisherPostStore); ok {
+		if target.AttemptCount+1 >= maxPublishTargetAttempts {
+			if err := w.deadLetterTarget(ctx, target, reason); err != nil {
+				return err
+			}
+			target.AttemptCount++
+			if post, err := w.postRepo.FindByID(target.PostID); err == nil {
+				w.markExternalDeliveryDeadLetter(ctx, post, reason)
+			} else {
+				w.logger.Error("publish worker: load post for terminal external delivery status failed", "post_id", target.PostID, "error", err)
+			}
+			return nil
+		}
 		next := time.Now().Add(publishRetryBackoff(target.AttemptCount))
 		if err := leaseStore.MarkRetrying(target.ID, w.workerID, reason, next); err != nil {
 			return err
@@ -71,6 +85,9 @@ func (w *PublishWorker) deadLetterTarget(ctx context.Context, target *models.Pos
 		}
 		target.Status = models.PostStatusDLQ
 		target.ErrorMessage = reason
+		target.LastErrorCode = "DLQ"
+		now := time.Now()
+		target.CompletedAt = &now
 		return nil
 	}
 	return w.postRepo.UpdateStatus(target)

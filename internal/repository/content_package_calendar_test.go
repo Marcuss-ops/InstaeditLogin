@@ -97,7 +97,7 @@ func TestContentPackageRepository_ListCalendarPublicationStatuses(t *testing.T) 
 		t.Fatalf("ListCalendarPublicationStatuses: %v", err)
 	}
 	status := got[31][0]
-	if status.YouTubeDeliveryState != "verified" || status.YouTubeUploadStatus != "youtube_uploaded" || status.YouTubeProcessingStatus != "processed" || status.YouTubeAttemptCount != 2 || status.RequestedPrivacy != "private" || status.EffectivePrivacy != "private" || status.PrivacyCheckedAt == nil {
+	if status.YouTubeDeliveryState != "verified" || status.YouTubeUploadStatus != "youtube_uploaded" || status.YouTubeProcessingStatus != "processed" || status.YouTubeAttemptCount != 2 || status.RequestedPrivacy != "private" || status.EffectivePrivacy != "private" || status.PrivacyCheckedAt == nil || status.YouTubeVideoURL != "https://www.youtube.com/watch?v=yt-91" {
 		t.Fatalf("YouTube state projection missing: %+v", status)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

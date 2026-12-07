@@ -102,6 +102,10 @@ func (w *PublishWorker) publishTarget(ctx context.Context, target *models.PostTa
 	// terminal 'failed'. Either way we never publish the wrong language.
 	localizedPost, translated, err := w.localizeForChannel(ctx, target, account, post)
 	if err != nil {
+		if classification := services.ClassifyErrorFor(account.Platform, "publish", err); classification != nil && classification.Kind == services.ErrorKindRateLimited {
+			w.markExternalDeliveryRetry(ctx, post, "METADATA_TRANSLATION_RATE_LIMITED", "metadata translation provider is rate limited; saved video retained private for retry")
+			return w.markRateLimited(target, err)
+		}
 		w.markExternalDeliveryRetry(ctx, post, "METADATA_TRANSLATION_FAILED", "channel metadata translation failed; saved video retained private for retry")
 		return w.markFailed(target, err.Error())
 	}

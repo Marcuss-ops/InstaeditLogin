@@ -184,6 +184,7 @@ func (r *ContentPackageRepository) ListCalendarPublicationStatuses(ctx context.C
 		}
 		if videoID.Valid {
 			status.YouTubeVideoID = &videoID.String
+			status.YouTubeVideoURL = "https://www.youtube.com/watch?v=" + videoID.String
 		}
 		if thumbnailStatus.Valid {
 			status.ThumbnailStatus = &thumbnailStatus.String

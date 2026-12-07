@@ -212,6 +212,9 @@ func (g *MetadataGenerator) chatCompletion(ctx context.Context, systemPrompt, us
 	}
 
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return "", &RateLimitError{RetryAfter: ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
+		}
 		return "", fmt.Errorf("nvidia returned HTTP %d: %s", resp.StatusCode, string(respBody))
 	}
 
