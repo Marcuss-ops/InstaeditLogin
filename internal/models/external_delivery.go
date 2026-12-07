@@ -186,10 +186,9 @@ func (s ExternalDeliveryStatus) Next() ExternalDeliveryStatus {
 // (retry_wait only) round out the closure.
 //
 // Terminal states (published / failed / dead_letter) have
-// EMPTY successor maps — no outgoing transitions of any kind.
-// A terminal → non-terminal transition is rejected by
-// CanTransitionTo (would surface as a SQL update with rows
-// affected = 1 but the journal now holds an illegal tuple).
+// EMPTY worker successor maps. The separate operator transition
+// map below allows only the deliberate dead-letter retry path; it
+// still requires a saved and matching YouTube media checkpoint.
 var transitionMap = map[ExternalDeliveryStatus]map[ExternalDeliveryStatus]bool{
 	ExternalDeliveryStatusAccepted: {
 		ExternalDeliveryStatusDownloading: true, // happy-path forward
@@ -252,6 +251,15 @@ var transitionMap = map[ExternalDeliveryStatus]map[ExternalDeliveryStatus]bool{
 	ExternalDeliveryStatusDeadLetter: {},
 }
 
+// operatorTransitionMap contains explicitly privileged recovery edges.
+// These are never legal worker transitions and must be guarded by an
+// operator-facing service action plus the corresponding evidence checks.
+var operatorTransitionMap = map[ExternalDeliveryStatus]map[ExternalDeliveryStatus]bool{
+	ExternalDeliveryStatusDeadLetter: {
+		ExternalDeliveryStatusRetryWait: true,
+	},
+}
+
 // CanTransitionTo returns whether the proposed transition is
 // legal per the state-machine map. Returns false for terminal
 // states (no outgoing transitions), for unknown enum values
@@ -274,6 +282,20 @@ func (s ExternalDeliveryStatus) CanTransitionTo(target ExternalDeliveryStatus) b
 		return false
 	}
 	successors, ok := transitionMap[s]
+	if !ok {
+		return false
+	}
+	return successors[target]
+}
+
+// CanOperatorTransitionTo reports whether a deliberate operator recovery
+// may leave this state. Worker transitions must continue to use
+// CanTransitionTo, which rejects every terminal-state exit.
+func (s ExternalDeliveryStatus) CanOperatorTransitionTo(target ExternalDeliveryStatus) bool {
+	if s == "" || target == "" {
+		return false
+	}
+	successors, ok := operatorTransitionMap[s]
 	if !ok {
 		return false
 	}

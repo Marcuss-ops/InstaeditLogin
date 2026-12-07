@@ -36,6 +36,9 @@ func (r *ExternalDeliveryRepository) RetryForPublish(ctx context.Context, id str
 		return string(models.ExternalDeliveryStatusPublished), nil
 	}
 	manualDeadLetterRetry := deliveryStatus == string(models.ExternalDeliveryStatusDeadLetter)
+	if manualDeadLetterRetry && !models.ExternalDeliveryStatusDeadLetter.CanOperatorTransitionTo(models.ExternalDeliveryStatusRetryWait) {
+		return "", fmt.Errorf("%w: terminal delivery has no operator retry transition", ErrExternalDeliveryRetryUnavailable)
+	}
 	if !manualDeadLetterRetry && deliveryStatus != string(models.ExternalDeliveryStatusRetryWait) && deliveryStatus != string(models.ExternalDeliveryStatusFailed) {
 		return "", fmt.Errorf("%w: delivery status=%s", ErrExternalDeliveryRetryUnavailable, deliveryStatus)
 	}
