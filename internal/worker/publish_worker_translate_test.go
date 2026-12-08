@@ -218,6 +218,24 @@ func TestPublishTarget_SameLanguage_SkipsTranslation(t *testing.T) {
 	}
 }
 
+func TestPublishTarget_VeloxLanguageAliasSkipsSameLanguageTranslation(t *testing.T) {
+	post := translateTestPost("Velox black 5s test", "Private channel check", "it")
+	post.Metadata = []byte(`{"language":"en"}`)
+	_, svc, w := newTranslateTestRig("en", post)
+	tr := &fakeTranslator{}
+	w.nvidiaTranslator = tr
+
+	if err := w.publishTarget(context.Background(), scheduledTarget()); err != nil {
+		t.Fatalf("publishTarget: %v", err)
+	}
+	if n := tr.callCount(); n != 0 {
+		t.Errorf("Translate calls: want 0 (Velox source language matches channel), got %d", n)
+	}
+	if svc.capturedPayload == nil || svc.capturedPayload.Title != post.Title {
+		t.Errorf("published title: want original %q, got %q", post.Title, svc.capturedPayload.Title)
+	}
+}
+
 // TestPublishTarget_NoChannelLanguage_SkipsTranslation: a channel
 // without language metadata publishes the original text untouched.
 func TestPublishTarget_NoChannelLanguage_SkipsTranslation(t *testing.T) {

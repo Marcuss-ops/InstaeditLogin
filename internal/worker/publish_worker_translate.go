@@ -192,9 +192,9 @@ func accountLanguage(account *models.PlatformAccount) string {
 	return v
 }
 
-// postSourceLanguage returns the post's declared source language
-// (post.Metadata["source_language"], stamped by POST /api/v1/posts
-// content.language or by upload-job metadata). "" = unknown.
+// postSourceLanguage returns the post's declared source language.
+// source_language is the canonical post field; language is the Velox
+// delivery metadata alias validated at the integration boundary. "" = unknown.
 func postSourceLanguage(post *models.Post) string {
 	if post == nil || len(post.Metadata) == 0 {
 		return ""
@@ -203,6 +203,9 @@ func postSourceLanguage(post *models.Post) string {
 	if err := json.Unmarshal(post.Metadata, &meta); err != nil {
 		return ""
 	}
-	v, _ := meta["source_language"].(string)
+	if v, _ := meta["source_language"].(string); strings.TrimSpace(v) != "" {
+		return v
+	}
+	v, _ := meta["language"].(string)
 	return v
 }
