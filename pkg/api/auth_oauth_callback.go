@@ -3,6 +3,7 @@ package api
 // OAuth callback handling and callback-state verification.
 
 import (
+	"errors"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/auth"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
 	"github.com/Marcuss-ops/InstaeditLogin/pkg/metrics"
@@ -31,7 +32,7 @@ func (r *Router) handleCallback(w http.ResponseWriter, req *http.Request) {
 
 	// Step 1 — state validation (connect-link JWT, oauth-flow JWT or
 	// CSRF cookie).
-	expectedChannelID, oauthClientKey, fromConnectLinkState, stop := r.resolveCallbackState(w, req, provider, state)
+	expectedChannelID, oauthClientKey, fromConnectLinkState, oauthWorkspaceID, stop := r.resolveCallbackState(w, req, provider, state)
 	if stop {
 		return
 	}
@@ -76,6 +77,17 @@ func (r *Router) handleCallback(w http.ResponseWriter, req *http.Request) {
 	if stop {
 		return
 	}
+	if provider == models.PlatformYouTube && oauthWorkspaceID > 0 {
+		if r.workspaceStore == nil {
+			logAndError(w, req, "could not attach connected YouTube channel to workspace", errors.New("workspace store not configured"), "workspace_id", oauthWorkspaceID)
+			return
+		}
+		if _, err := r.workspaceStore.AttachChannel(req.Context(), oauthWorkspaceID, account.ID, ""); err != nil {
+			logAndError(w, req, "could not attach connected YouTube channel to workspace", err,
+				"workspace_id", oauthWorkspaceID, "platform_account_id", account.ID)
+			return
+		}
+	}
 
 	// Step 4 — success: redirect to the SPA (or JSON in CLI/test mode).
 	// The optional sibling redirect cookie (validated /app/... path from
@@ -84,7 +96,7 @@ func (r *Router) handleCallback(w http.ResponseWriter, req *http.Request) {
 	r.writeCallbackSuccess(w, req, provider, userID, account, redirectPath)
 }
 
-func (r *Router) resolveCallbackState(w http.ResponseWriter, req *http.Request, provider, state string) (expectedChannelID string, oauthClientKey string, fromConnectLink bool, stop bool) {
+func (r *Router) resolveCallbackState(w http.ResponseWriter, req *http.Request, provider, state string) (expectedChannelID string, oauthClientKey string, fromConnectLink bool, workspaceID int64, stop bool) {
 	if strings.Count(state, ".") == 2 {
 		// Connect-link states are tried first (they predate the pool
 		// and carry no oauth_client_key); oauth-flow states fall
@@ -111,14 +123,14 @@ func (r *Router) resolveCallbackState(w http.ResponseWriter, req *http.Request, 
 						)
 						metrics.RecordConnectLinkConsume(reason)
 						writeError(w, http.StatusGone, "connect-link already consumed or expired")
-						return "", "", false, true
+						return "", "", false, 0, true
 					}
 					logAndError(w, req, "could not verify connect-link state", consumeErr)
-					return "", "", false, true
+					return "", "", false, 0, true
 				}
 				metrics.RecordConnectLinkConsume("ok")
 			}
-			return claims.ExpectedChannelID, "", true, false
+			return claims.ExpectedChannelID, "", true, 0, false
 		}
 		// Fall through to the oauth-flow verifier only when the token
 		// was well-formed and carried a different state_type keyword
@@ -128,7 +140,7 @@ func (r *Router) resolveCallbackState(w http.ResponseWriter, req *http.Request, 
 		// surface instead of a misleading oauth-flow one.
 		if !strings.Contains(sErr.Error(), "state_type=") {
 			writeError(w, http.StatusBadRequest, "invalid connect-link state: "+sErr.Error())
-			return "", "", false, true
+			return "", "", false, 0, true
 		}
 		// OAuth Client Pool state — issued by handleLogin. Same
 		// single-use nonce contract as connect-link. The pool client
@@ -137,7 +149,7 @@ func (r *Router) resolveCallbackState(w http.ResponseWriter, req *http.Request, 
 		flowClaims, fErr := r.auth.VerifyOAuthFlowState(state)
 		if fErr != nil {
 			writeError(w, http.StatusBadRequest, "invalid oauth state: "+fErr.Error())
-			return "", "", false, true
+			return "", "", false, 0, true
 		}
 		slog.DebugContext(req.Context(), "oauth flow state verified",
 			"provider", provider,
@@ -154,10 +166,10 @@ func (r *Router) resolveCallbackState(w http.ResponseWriter, req *http.Request, 
 						"provider", provider,
 					)
 					writeError(w, http.StatusGone, "oauth state already consumed or expired")
-					return "", "", false, true
+					return "", "", false, 0, true
 				}
 				logAndError(w, req, "could not verify oauth flow state", consumeErr)
-				return "", "", false, true
+				return "", "", false, 0, true
 			}
 		}
 		// The pool client key comes from the sibling cookie — fail
@@ -166,14 +178,14 @@ func (r *Router) resolveCallbackState(w http.ResponseWriter, req *http.Request, 
 		clientKey, keyErr := verifyOAuthClientCookie(w, req, provider, flowClaims.ID, r.cookieDomain)
 		if keyErr != nil {
 			writeError(w, http.StatusBadRequest, "invalid oauth state: "+keyErr.Error())
-			return "", "", false, true
+			return "", "", false, 0, true
 		}
-		return flowClaims.ExpectedChannelID, clientKey, false, false
+		return flowClaims.ExpectedChannelID, clientKey, false, flowClaims.WorkspaceID, false
 	}
 	expectedChannelID, stateErr := verifyOAuthState(w, req, provider, state, r.cookieDomain)
 	if stateErr != nil {
 		writeError(w, http.StatusBadRequest, "invalid state: "+stateErr.Error())
-		return "", "", false, true
+		return "", "", false, 0, true
 	}
-	return expectedChannelID, "", false, false
+	return expectedChannelID, "", false, 0, false
 }

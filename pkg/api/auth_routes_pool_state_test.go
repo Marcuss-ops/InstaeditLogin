@@ -277,10 +277,18 @@ func TestHandleCallback_YouTubePool_ExchangesWithStateClient(t *testing.T) {
 	}
 	nonceStore := newFakeConnectLinkNonceStore()
 	authorizer := &fakeChannelAuthorizer{}
+	attachedWorkspaceID, attachedAccountID := int64(0), int64(0)
+	workspaceStore := &mockWorkspaceStore{
+		attachChFn: func(ctx context.Context, workspaceID, accountID int64, groupName string) (*models.WorkspaceChannel, error) {
+			attachedWorkspaceID, attachedAccountID = workspaceID, accountID
+			return &models.WorkspaceChannel{WorkspaceID: workspaceID, PlatformAccountID: accountID, Enabled: true}, nil
+		},
+	}
 	r := newTestRouter(poolProvider, store, "",
 		WithConnectLinkNonceStore(nonceStore),
 		WithYouTubeOAuthClientRegistry(newTestPoolRegistry(t)),
 		WithChannelAuthorizer(authorizer),
+		WithWorkspaceStore(workspaceStore),
 	)
 
 	// Issue the state exactly as handleLogin would (client selected at
@@ -321,6 +329,9 @@ func TestHandleCallback_YouTubePool_ExchangesWithStateClient(t *testing.T) {
 	if authorizer.lastClientKey != "youtube_pool_a" {
 		t.Errorf("authorizer must receive the state's oauth_client_key youtube_pool_a, got %q", authorizer.lastClientKey)
 	}
+	if attachedWorkspaceID != 1 || attachedAccountID != 10 {
+		t.Errorf("connected channel workspace binding = (%d, %d), want (1, 10)", attachedWorkspaceID, attachedAccountID)
+	}
 }
 
 // TestHandleCallback_YouTubePool_ReplayReturns410 verifies the
@@ -343,6 +354,9 @@ func TestHandleCallback_YouTubePool_ReplayReturns410(t *testing.T) {
 	r := newTestRouter(poolProvider, store, "",
 		WithConnectLinkNonceStore(nonceStore),
 		WithYouTubeOAuthClientRegistry(newTestPoolRegistry(t)),
+		WithWorkspaceStore(&mockWorkspaceStore{attachChFn: func(ctx context.Context, workspaceID, accountID int64, groupName string) (*models.WorkspaceChannel, error) {
+			return &models.WorkspaceChannel{WorkspaceID: workspaceID, PlatformAccountID: accountID, Enabled: true}, nil
+		}}),
 	)
 
 	signed, nonce, expiresAt, err := r.auth.IssueOAuthFlowState(expectedChannel, 1)
@@ -511,6 +525,9 @@ func TestHandleCallback_YouTubePool_ReconnectReusesExistingConnection(t *testing
 		WithConnectLinkNonceStore(nonceStore),
 		WithYouTubeOAuthClientRegistry(newTestPoolRegistry(t)),
 		WithChannelAuthorizer(authorizer),
+		WithWorkspaceStore(&mockWorkspaceStore{attachChFn: func(ctx context.Context, workspaceID, accountID int64, groupName string) (*models.WorkspaceChannel, error) {
+			return &models.WorkspaceChannel{WorkspaceID: workspaceID, PlatformAccountID: accountID, Enabled: true}, nil
+		}}),
 	)
 
 	doCallback := func() int {
