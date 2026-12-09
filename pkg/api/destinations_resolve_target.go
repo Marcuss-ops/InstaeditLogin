@@ -11,6 +11,8 @@ import (
 
 	"github.com/Marcuss-ops/InstaeditLogin/internal/deliveries"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/models"
+	"github.com/Marcuss-ops/InstaeditLogin/internal/repository"
+	"github.com/Marcuss-ops/InstaeditLogin/internal/services"
 	"github.com/Marcuss-ops/InstaeditLogin/internal/veloxcontract"
 )
 
@@ -113,6 +115,19 @@ func (m *VeloxModule) handleResolveTargetInternalDestination(w http.ResponseWrit
 			writeError(w, http.StatusInternalServerError, "target catalog resolution failed")
 			return
 		}
+		if err := m.ensureCatalogDestinations(req, payload.WorkspaceID, entries); err != nil {
+			slog.Error("velox target catalog: automatic destination provisioning failed", "workspace_id", payload.WorkspaceID, "err", err)
+			writeError(w, http.StatusInternalServerError, "target catalog destination provisioning failed")
+			return
+		}
+		// Re-read the live catalog so newly provisioned opaque destination IDs
+		// and current OAuth/binding status are returned in this same response.
+		entries, err = m.resolver().ListWorkspaceTargets(req.Context(), payload.WorkspaceID, payload.Platform)
+		if err != nil {
+			slog.Error("velox target catalog: refreshed resolver failed", "workspace_id", payload.WorkspaceID, "err", err)
+			writeError(w, http.StatusInternalServerError, "target catalog refresh failed")
+			return
+		}
 		groups, err := convertCatalogGroups(m.deps.GroupStore, payload.WorkspaceID, payload.Platform, entries)
 		if err != nil {
 			slog.Error("velox target catalog: group list failed", "workspace_id", payload.WorkspaceID, "err", err)
@@ -162,6 +177,48 @@ func (m *VeloxModule) handleResolveTargetInternalDestination(w http.ResponseWrit
 		DestinationID:   result.DestinationID,
 		ResolvedTargets: convertResolvedEntries(result.ResolvedTargets),
 	})
+}
+
+// ensureCatalogDestinations makes every active, enabled YouTube channel in a
+// workspace immediately publishable through Velox. The catalog endpoint is
+// workspace-scoped by the service credential; it only creates a destination
+// when no Velox destination row exists, preserving an operator-disabled row.
+func (m *VeloxModule) ensureCatalogDestinations(req *http.Request, workspaceID int64, entries []deliveries.CatalogTargetEntry) error {
+	if m == nil || m.deps.ExternalDestinationStore == nil || workspaceID <= 0 {
+		return errors.New("destination store or workspace is unavailable")
+	}
+	destinations, err := m.deps.ExternalDestinationStore.ListByWorkspace(req.Context(), workspaceID, false)
+	if err != nil {
+		return fmt.Errorf("list existing destinations: %w", err)
+	}
+	configured := make(map[int64]struct{}, len(destinations))
+	for _, destination := range destinations {
+		if destination.SourceSystem == veloxIntegrationSourceSystem && destination.PlatformAccountID > 0 {
+			configured[destination.PlatformAccountID] = struct{}{}
+		}
+	}
+	for _, entry := range entries {
+		if entry.Platform != models.PlatformYouTube || entry.Status != models.AccountStatusActive || !entry.Enabled || strings.TrimSpace(entry.ChannelID) == "" {
+			continue
+		}
+		if _, exists := configured[entry.PlatformAccountID]; exists {
+			continue
+		}
+		destinationID, err := services.GenerateVeloxDestinationID()
+		if err != nil {
+			return fmt.Errorf("mint destination for account %d: %w", entry.PlatformAccountID, err)
+		}
+		err = m.deps.ExternalDestinationStore.Create(req.Context(), &models.ExternalDestination{
+			ID: destinationID, SourceSystem: veloxIntegrationSourceSystem,
+			WorkspaceID: workspaceID, PlatformAccountID: entry.PlatformAccountID,
+			Enabled: true, DefaultMetadata: json.RawMessage(`{}`),
+		})
+		if err != nil && !errors.Is(err, repository.ErrExternalDestinationAlreadyExists) {
+			return fmt.Errorf("create destination for account %d: %w", entry.PlatformAccountID, err)
+		}
+		configured[entry.PlatformAccountID] = struct{}{}
+	}
+	return nil
 }
 
 func convertCatalogEntries(in []deliveries.CatalogTargetEntry) []VeloxResolvedTargetEntry {
